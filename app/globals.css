@@ -484,3 +484,15 @@ blockquote{margin:.8rem 0;padding:.75rem 1rem;border-left:2px solid #7be2ef;back
 @media(max-width:1000px) { .pantheon-grid { grid-template-columns: repeat(2,minmax(0,1fr)) } .pantheon-article-layout { grid-template-columns: 10rem minmax(0,1fr); gap: 1.4rem } }
 @media(max-width:650px) { .pantheon-grid,.pantheon-beliefs { grid-template-columns: 1fr } .deity-article-header { grid-template-columns: 1fr; gap: 1rem } .deity-article-header .deity-orb-stage { min-height: 10rem } .pantheon-article-layout { grid-template-columns: 1fr; gap: 1rem } .pantheon-toc { position: static } .pantheon-toc nav { grid-template-columns: repeat(2,minmax(0,1fr)); gap: .4rem 1rem } .pantheon-toc-fact { display: none } .pantheon-myth { padding: 1rem } }
 @media(prefers-reduced-motion:reduce) { .deity-card { transition: none } .deity-card:hover { transform: none } }
+
+[data-deity="roots"] { --divine: #a5c7aa }
+[data-deity="oath"] { --divine: #a5badb }
+[data-deity="throne"] { --divine: #d5c28d }
+.pantheon-tradition + .pantheon-tradition { margin-top: 3rem; padding-top: 2rem; border-top: 1px solid var(--line) }
+.pantheon-tradition-description { max-width: 54rem; margin: -.3rem 0 1rem; font-size: .9rem }
+.deity-card .pantheon-kicker { line-height: 1.7 }
+.elven-related { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 1rem }
+.elven-related a { display: inline-flex; align-items: center; gap: .4rem; color: var(--divine); font-size: .85rem }
+.deity-throne { width: 4.2rem; height: 6.5rem; position: relative; margin-bottom: .5rem; border: 2px solid var(--divine); border-radius: 1.3rem 1.3rem 0 0; background: linear-gradient(125deg,#18303a,#0a1620); box-shadow: 0 0 2rem color-mix(in srgb,var(--divine) 16%,transparent),inset 0 0 0 6px #09151e }
+.deity-throne::before { content: ""; position: absolute; left: -.7rem; right: -.7rem; height: 1.4rem; bottom: -.3rem; border: 2px solid var(--divine); background: #18303a; box-shadow: 0 .8rem 0 #10202a }
+.deity-throne::after { content: ""; position: absolute; width: 1px; left: 50%; top: .7rem; height: 3.7rem; background: linear-gradient(transparent,var(--divine),transparent) }

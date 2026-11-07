@@ -97,8 +97,9 @@ export async function campaignCommand(db:Writer,actor:string,action:string,p:Rec
       demand(original,"Divindade indisponível.");
       db.put("pantheon",original.id,{...original,name:text("name",100,true),title:text("title",160,true),
         domains:text("domains",200,true),summary:text("summary",500,true),personality:text("personality",4000,true),
-        manifestations:text("manifestations",4000,true),teachings:text("teachings",4000,true),taboos:text("taboos",4000,true),
-        myth_title:text("myth_title",160,true),myth:text("myth",10000,true),published:p.published==="on",updated_at:timestamp});
+        manifestations:text("manifestations",4000,true),teachings:text("teachings",4000,true),taboos:text("taboos",4000,!original.throne),
+        myth_title:original.tradition==="elven" ? "" : text("myth_title",160,true),
+        myth:original.tradition==="elven" ? "" : text("myth",10000,true),published:p.published==="on",updated_at:timestamp});
       break;
     }
     case "condition_save":

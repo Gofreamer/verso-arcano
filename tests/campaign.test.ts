@@ -241,9 +241,15 @@ test("campanha: aprovações, isolamento, juramentos, histórico e maestria", as
   await assert.rejects(run("player","condition_delete",{character,id:injury.id,revision:"1"}),/reservada/);
   await run("master","condition_delete",{character,id:injury.id,revision:"1"});
   assert.equal(await db.get("conditions",injury.id),null);
-  assert.equal((await player.from("pantheon")).data?.length,7);
+  assert.equal((await player.from("pantheon")).data?.length,10);
+  const elven=pantheon.filter(god=>god.tradition==="elven");
+  assert.equal(elven.length,3);
+  assert.ok(elven.every(god=>!god.myth && !god.myth_title));
+  const elvenInput={...Object.fromEntries(Object.entries(elven[0]).map(([key,value])=>[key,String(value)])),published:"on",myth:"Mito não autorizado",myth_title:"Teste"};
+  await run("master","pantheon_save",elvenInput);
+  assert.equal((await db.get("pantheon",elven[0].id))?.myth,"");
   const god=pantheon[0];
-  const godInput={...god,published:"",color:god.color};
+  const godInput={...Object.fromEntries(Object.entries(god).map(([key,value])=>[key,String(value)])),published:""};
   await assert.rejects(run("player","pantheon_save",godInput),/reservada/);
   await run("master","pantheon_save",godInput);
   assert.equal((await player.from("pantheon").eq("id",god.id)).data?.length,0);

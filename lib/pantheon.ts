@@ -1,7 +1,7 @@
 export type Divinity = {
   id:string; name:string; title:string; domains:string; color:string; summary:string;
   personality:string; manifestations:string; teachings:string; taboos:string; myth_title:string; myth:string;
-  published:boolean;
+  published:boolean; tradition?:"elven"; throne?:boolean;
 };
 
 export const pantheon:Divinity[] = [
@@ -76,4 +76,34 @@ export const pantheon:Divinity[] = [
     myth:"Uma guardiã de templo acordou durante sete noites com três batidas na porta. Ao abrir, encontrava a rua vazia. Na oitava noite, sonhou com a ponte da cidade e reconheceu, sobre ela, as pessoas que costumavam atravessá-la ao nascer do dia.\n\nInsistiu para que examinassem os pilares. Encontraram uma rachadura profunda e fecharam a passagem. A ponte caiu antes do amanhecer.\n\nDias depois, as batidas voltaram. Dessa vez, ela sonhou com o quarto do irmão doente. Viajou para acompanhá-lo e ficou ao seu lado até sua morte.\n\nA guardiã passou o resto da vida anotando os sinais que atribuía a Xhass. Nunca recebeu uma explicação pela esfera.\n\nEntre seus escritos, os sacerdotes conservaram uma frase:\n\n“Recebi o aviso. O significado precisei procurar.”",
     published:true,
   },
+  {
+    id:"thes-ni",name:"Thes'ni",title:"Aquela que Guarda os Nomes",tradition:"elven",color:"roots",
+    domains:"Vida, natureza, terra, fertilidade, cura, amor, sonhos, memória, ancestralidade e morte",
+    summary:"Acompanha os elfos do nascimento à despedida. Guarda a memória dos ancestrais e os vínculos que sustentam as gerações.",
+    personality:"Thes'ni é paciente e acolhedora, mas se lembra do que seus devotos prefeririam esquecer: uma promessa abandonada, um parente afastado, uma história apagada por conveniência. Diante do sofrimento, pergunta pelas necessidades mais próximas. Quem está cuidando de você? Há alguém esperando sua volta?\n\nSua gentileza se torna severidade quando alguém destrói deliberadamente aquilo que deveria preservar. Para seu culto, conservar a memória inclui reconhecer os erros dos ancestrais e permitir que os vivos construam a própria história.",
+    manifestations:"Sua voz pela esfera é baixa e próxima, como numa conversa que dispensa testemunhas. Pode chamar alguém pelo nome de infância, mesmo quando ninguém no templo o conhece.\n\nSonhos com parentes mortos e lugares da infância também são atribuídos a ela. Seus sacerdotes procuram interpretá-los com atenção à vida de quem os recebeu. Na coroação, Thes'ni testemunha a continuidade do povo e sua memória.",
+    teachings:"Cuide de quem depende de você.\nTransmita a memória dos ancestrais, inclusive seus erros.\nDê aos vivos espaço para construir a própria história.\nAcompanhe os mortos na despedida e os enlutados no que vier depois.",
+    taboos:"Apagar deliberadamente o nome de alguém dos registros de sua família.\nAbandonar uma pessoa sob seus cuidados para obter vantagem.\nProfanar sepulturas ou destruir lugares de memória.\nUsar o sofrimento de alguém para mantê-lo dependente de você.",
+    myth_title:"",myth:"",published:true,
+  },
+  {
+    id:"oth-raun",name:"Oth'raun",title:"Aquele que Responde pelo Trono",tradition:"elven",color:"oath",
+    domains:"Céus, sol, estrelas, clima, magia, conhecimento, criação, vontade, juramentos, guerra, proteção e soberania",
+    summary:"Invocado por quem governa, protege, constrói ou assume um compromisso. Exige que cada promessa seja sustentada por quem a fez.",
+    personality:"Oth'raun é reservado, exigente e difícil de impressionar. Escuta uma promessa até o fim e pergunta como ela será cumprida. Respeita a habilidade adquirida com esforço e admite o erro reconhecido com honestidade.\n\nTem pouca paciência para quem usa posição, linhagem ou conhecimento para escapar das consequências de seus atos. Quando um governante pede auxílio, costuma perguntar primeiro o que ele próprio já fez.",
+    manifestations:"Sua voz pela esfera é firme e medida. Longos silêncios podem separar uma pergunta da seguinte, dando ao interlocutor tempo para sustentar ou reconsiderar suas palavras.\n\nViajantes e navegadores lhe dirigem orações sob as estrelas. Conjuradores e artesãos procuram seu testemunho ao concluir uma obra importante. Na coroação, recebe os compromissos assumidos pelo governante perante o povo.",
+    teachings:"Conheça o peso de uma promessa antes de pronunciá-la.\nPrepare-se para os perigos que outros confiaram a você.\nEnsine o conhecimento necessário para que seu trabalho possa continuar.\nResponda pelas consequências de suas decisões.\nExerça o poder com atenção àqueles que suportam seus custos.",
+    taboos:"Quebrar um juramento para preservar prestígio.\nMandar outros enfrentar um risco deliberadamente ocultado.\nFalsificar conhecimento ou reivindicar a obra de outra pessoa.\nUsar a autoridade sagrada para exigir obediência a uma mentira.",
+    myth_title:"",myth:"",published:true,
+  },
+  {
+    id:"escolhido-do-trono",name:"O Escolhido do Trono",title:"Governante Élfico Superior",tradition:"elven",throne:true,color:"throne",
+    domains:"Soberania élfica e presença divina",
+    summary:"O escolhido que ocupa o trono recebe a presença de Thes'ni e Oth'raun e passa a ser aconselhado diretamente por ambos.",
+    personality:"A personalidade do Escolhido pertence ao governante que ocupa o trono. Sua ligação com os deuses fundamenta a condição sagrada que exerce entre os elfos.\n\nEle mantém a própria vontade. Pode acolher ou contrariar os conselhos divinos, e responde pelas decisões que toma. A escolha divina admite a possibilidade de erro, conflito e arrependimento durante o reinado.",
+    manifestations:"Ao sentar no trono do Governante Élfico Superior, o escolhido recebe a presença de Thes'ni e Oth'raun. Ambos passam a aconselhá-lo diretamente.\n\nEssa relação ocupa um lugar próprio na fé élfica, ao lado das duas divindades. O nome pessoal do governante e os acontecimentos de seu reinado podem ser acrescentados a este registro pelo mestre.",
+    teachings:"Thes'ni testemunha a continuidade e a memória do povo.\nOth'raun testemunha as responsabilidades assumidas pelo governante.\nO Escolhido conserva a liberdade de decidir, inclusive quando discorda dos conselhos recebidos.",
+    taboos:"",myth_title:"",myth:"",published:true,
+  },
 ];
+
