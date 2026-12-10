@@ -1,12 +1,15 @@
 "use client";
 
-import { Coins, Crown, Flame, Gem, Leaf, Minus, Moon, Plus, RotateCcw, Sparkles, Wallet, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { initialReels, spin, stakes, startingBalance, symbols, type Reels, type SymbolId } from "./slot";
+import { CircleHelp, Coins, Crown, Flame, Gem, History, Leaf, Moon, RotateCcw, Sparkles, Wallet as WalletIcon, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { hitRate, initialReels, maxStake, minStake, rtp, startingBalance, symbols, validStake, type SymbolId, type Wallet } from "./slot";
 
 const icons = { crown: Crown, gem: Gem, moon: Moon, flame: Flame, leaf: Leaf };
-const saveKey = "cova-do-tigre-fichas-v1";
+const quickStakes = [1_000, 10_000, 50_000, 100_000, maxStake];
 const number = new Intl.NumberFormat("pt-BR");
+const percent = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 2 });
+const money = (value: number) => `US$ ${number.format(value)}`;
+type ApiResponse = { wallet?: Wallet; error?: string };
 
 function Emblem({ id }: { id: SymbolId }) {
   if (id === "tiger") return <span className="tiger-symbol" aria-hidden="true">🐯</span>;
@@ -15,117 +18,146 @@ function Emblem({ id }: { id: SymbolId }) {
 }
 
 export default function Home() {
-  const [balance, setBalance] = useState(startingBalance);
-  const [ready, setReady] = useState(false);
-  const [stakeIndex, setStakeIndex] = useState(1);
-  const [reels, setReels] = useState<Reels>(initialReels);
-  const [running, setRunning] = useState(false);
-  const [message, setMessage] = useState("Alinhe três símbolos iguais ou encontre um par.");
-  const [won, setWon] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const stake = stakes[stakeIndex];
+  const [wallet, setWallet] = useState<Wallet>();
+  const [loading, setLoading] = useState(true);
+  const [pending, setPending] = useState<"spin" | "reset">();
+  const [amount, setAmount] = useState(String(minStake));
+  const [error, setError] = useState("");
+  const [mode, setMode] = useState<"prizes" | "history">("prizes");
+  const active = useRef(false);
+  const rules = useRef<HTMLDialogElement>(null);
+  const restart = useRef<HTMLDialogElement>(null);
+  const stake = Number(amount);
+  const round = wallet?.rounds[0];
+  const running = pending === "spin";
+  const reels = round?.reels ?? initialReels;
 
-  useEffect(() => {
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError("");
     try {
-      const stored = localStorage.getItem(saveKey);
-      const value = stored === null ? startingBalance : Number(stored);
-      if (Number.isSafeInteger(value) && value >= 0) setBalance(value);
-    } catch {}
-    setReady(true);
-    return () => { if (timer.current !== null) clearTimeout(timer.current); };
+      const response = await fetch("/api/cassino", { cache: "no-store" });
+      const data: ApiResponse = await response.json();
+      if (!response.ok || !data.wallet) throw new Error(data.error ?? "Falha ao carregar a carteira.");
+      setWallet(data.wallet);
+    } catch (cause) {
+      setWallet(undefined);
+      setError(cause instanceof Error ? cause.message : "Falha ao carregar a carteira.");
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  function save(value: number) {
-    setBalance(value);
-    try { localStorage.setItem(saveKey, String(value)); } catch {}
-  }
+  useEffect(() => { void refresh(); }, [refresh]);
 
-  function play() {
-    if (!ready || timer.current !== null || balance < stake) return;
-    const result = spin(stake);
-    const nextBalance = balance - stake + result.prize;
-    setRunning(true);
-    setWon(false);
-    setMessage("Os rolos estão girando…");
-    try { localStorage.setItem(saveKey, String(nextBalance)); } catch {}
-    timer.current = setTimeout(() => {
-      setReels(result.reels);
-      setWon(result.prize > 0);
-      save(nextBalance);
-      setMessage(result.prize
-        ? `${result.multiplier === 2 ? "Par!" : "Trinca!"} Você recebeu ${number.format(result.prize)} fichas.`
-        : "Sem prêmio nesta rodada.");
-      setRunning(false);
-      timer.current = null;
-    }, window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 650);
-  }
-
-  function reset() {
-    if (timer.current !== null) return;
-    save(startingBalance);
-    setReels(initialReels);
-    setStakeIndex(1);
-    setWon(false);
-    setMessage("Nova sessão iniciada com 500 fichas.");
-    dialog.current?.close();
+  async function act(action: "spin" | "reset") {
+    if (active.current || !wallet || (action === "spin" && (!validStake(stake) || stake > wallet.balance))) return;
+    active.current = true;
+    setPending(action);
+    setError("");
+    try {
+      const motion = action === "spin" && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const [response] = await Promise.all([
+        fetch("/api/cassino", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action, stake, revision: wallet.revision }),
+        }),
+        motion && new Promise(resolve => window.setTimeout(resolve, 650)),
+      ]);
+      const data: ApiResponse = await response.json();
+      if (data.wallet) setWallet(data.wallet);
+      if (!response.ok || !data.wallet) throw new Error(data.error ?? "Não foi possível concluir a solicitação.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Falha de conexão. Confira a carteira.");
+    } finally {
+      setPending(undefined);
+      active.current = false;
+    }
   }
 
   return (
     <>
       <header className="topbar">
         <div className="top-inner">
-          <div className="brand"><span className="brand-mark"><Flame size={20} aria-hidden="true" /></span><span>Verso Arcano<small>CASA DE JOGOS</small></span></div>
-          <div className="wallet"><Wallet size={19} aria-hidden="true" /><span><small>SALDO DE FICHAS</small><strong>{number.format(balance)}</strong></span></div>
+          <div className="brand"><span className="brand-mark"><Flame size={20} aria-hidden="true" /></span><span>Verso Arcano<small>CLUBE DE JOGOS</small></span></div>
+          <div className="top-actions">
+            <button className="quiet" type="button" aria-label="Regras" onClick={() => rules.current?.showModal()}><CircleHelp size={17} /> <span>Regras</span></button>
+            <div className="wallet"><WalletIcon size={19} aria-hidden="true" /><span><small>CARTEIRA FICTÍCIA</small><strong>{wallet ? money(wallet.balance) : "—"}</strong></span></div>
+          </div>
         </div>
       </header>
       <main>
         <section className="hero" aria-labelledby="hero-title">
           <div className="hero-copy">
-            <p className="eyebrow"><Sparkles size={15} aria-hidden="true" /> JOGO DE TAVERNA</p>
-            <h1 id="hero-title">A Cova<br />do <em>Tigre</em></h1>
-            <p>Nas mesas da Cova, o ouro é de mentira.<br className="wide" /> O rugido do tigre, nem tanto.</p>
+            <p className="eyebrow"><Sparkles size={15} aria-hidden="true" /> CASSINO DO RPG</p>
+            <h1 id="hero-title">A Cova <span>do <em>Tigre</em></span></h1>
+            <p>O caça-níquel da taverna. Aposte em dólares fictícios.</p>
           </div>
         </section>
+        <div className="summary-bar">
+          <div><span>APOSTA MÍNIMA</span><strong>{money(minStake)}</strong></div>
+          <div><span>APOSTA MÁXIMA</span><strong>{money(maxStake)}</strong></div>
+          <div><span>RTP TEÓRICO</span><strong>{percent.format(rtp)}</strong></div>
+        </div>
         <div className="game-layout">
           <section className="machine panel" aria-labelledby="machine-title">
-            <div className="panel-title"><h2 id="machine-title"><Sparkles size={16} aria-hidden="true" /> Caça-níquel</h2><span>3 ROLOS</span></div>
-            <div className={`reels${running ? " rolling" : ""}${won ? " won" : ""}`} aria-label="Resultado dos rolos" aria-busy={running}>
+            <div className="panel-title"><h2 id="machine-title"><Sparkles size={17} aria-hidden="true" /> Caça-níquel</h2><span>3 ROLOS</span></div>
+            <div className={`reels${running ? " rolling" : ""}${!running && round?.prize ? " won" : ""}`} aria-label="Resultado dos rolos" aria-busy={running}>
               {reels.map((id, index) => (
                 <div className={`reel ${id}`} key={index} style={{ "--reel-delay": `${index * 55}ms` } as React.CSSProperties}>
                   <Emblem id={id} /><span className="sr-only">{symbols.find(symbol => symbol.id === id)?.name}</span>
                 </div>
               ))}
             </div>
-            <p className={`result${won ? " result-win" : ""}`} role="status">{message}</p>
-            <div className="controls">
-              <div className="stake">
-                <label id="stake-label">Aposta</label>
-                <div className="stepper" role="group" aria-labelledby="stake-label">
-                  <button type="button" aria-label="Diminuir aposta" disabled={!ready || running || stakeIndex === 0} onClick={() => setStakeIndex(stakeIndex - 1)}><Minus size={17} /></button>
-                  <span>{stake} <small>fichas</small></span>
-                  <button type="button" aria-label="Aumentar aposta" disabled={!ready || running || stakeIndex === stakes.length - 1} onClick={() => setStakeIndex(stakeIndex + 1)}><Plus size={17} /></button>
+            <p className={`result${!running && round?.prize ? " result-win" : ""}`} role="status">
+              {running ? "Os rolos estão girando…" : round
+                ? round.prize ? `Prêmio: ${money(round.prize)} · ${round.multiplier}×` : "Sem prêmio na última rodada."
+                : "Escolha o valor da aposta e gire os rolos."}
+            </p>
+            <form onSubmit={event => { event.preventDefault(); void act("spin"); }}>
+              <div className="controls">
+                <div className="stake">
+                  <label htmlFor="stake">Valor da aposta</label>
+                  <div className="amount"><span aria-hidden="true">US$</span><input id="stake" inputMode="numeric" value={amount} disabled={!!pending} onChange={event => setAmount(event.target.value.replace(/[^0-9]/g, "").slice(0, 6))} /></div>
                 </div>
+                <button className="spin" type="submit" disabled={!wallet || loading || !!pending || !validStake(stake) || stake > wallet.balance}><Sparkles size={20} aria-hidden="true" /> {running ? "Girando…" : "Girar rolos"}</button>
               </div>
-              <button className="spin" type="button" disabled={!ready || running || balance < stake} onClick={play}><Sparkles size={20} aria-hidden="true" /> {running ? "Girando…" : "Girar rolos"}</button>
-            </div>
-            {ready && !running && balance < stake && <p className="insufficient">{balance < stakes[0] ? "Fichas insuficientes. Reinicie para jogar de novo." : "Fichas insuficientes para esta aposta. Diminua o valor."}</p>}
+              <div className="quick-stakes" role="group" aria-label="Valores rápidos">
+                {quickStakes.map(value => <button type="button" key={value} disabled={!!pending} aria-pressed={stake === value} onClick={() => setAmount(String(value))}>{value === maxStake ? "Máx." : `${value / 1000} mil`}</button>)}
+              </div>
+            </form>
+            {loading && <p className="insufficient" role="status">Carregando carteira…</p>}
+            {error && <div className="inline-error" role="alert"><span>{error}</span><button type="button" disabled={loading || !!pending} onClick={() => void refresh()}>Atualizar carteira</button></div>}
+            {!error && wallet && validStake(stake) && stake > wallet.balance && <p className="insufficient">Saldo insuficiente para esta aposta.</p>}
           </section>
-          <aside className="paytable panel" aria-labelledby="pay-title">
-            <div className="panel-title"><h2 id="pay-title"><Crown size={17} aria-hidden="true" /> Prêmios</h2></div>
-            <p>Três símbolos iguais pagam o multiplicador abaixo.</p>
-            <ul>
-              {symbols.map(symbol => <li key={symbol.id}><span className={`mini ${symbol.id}`}><Emblem id={symbol.id} /></span><span>{symbol.name}</span><strong>{symbol.payout}×</strong></li>)}
-              <li className="pair"><span className="mini"><Coins size={17} aria-hidden="true" /></span><span>Qualquer par</span><strong>2×</strong></li>
-            </ul>
+          <aside className="paytable panel" aria-label="Prêmios e atividade">
+            <div className="side-switch" role="group" aria-label="Exibir">
+              <button type="button" aria-pressed={mode === "prizes"} onClick={() => setMode("prizes")}><Crown size={16} /> Prêmios</button>
+              <button type="button" aria-pressed={mode === "history"} onClick={() => setMode("history")}><History size={16} /> Rodadas</button>
+            </div>
+            {mode === "prizes" ? <>
+              <p>Três iguais pagam a tabela abaixo. Pares de Lua ou Chama pagam 2×.</p>
+              <ul>
+                {symbols.map(symbol => <li key={symbol.id}><span className={`mini ${symbol.id}`}><Emblem id={symbol.id} /></span><span>{symbol.name}</span><strong>{symbol.payout}×</strong></li>)}
+              </ul>
+            </> : wallet?.rounds.length ? (
+              <ol className="round-history">{wallet.rounds.map(item => <li key={item.id}><span>{money(item.stake)}<small>apostados</small></span><strong>{item.prize ? `+${money(item.prize)}` : "Sem prêmio"}</strong></li>)}</ol>
+            ) : <p>Suas últimas rodadas aparecem aqui.</p>}
           </aside>
         </div>
-        <footer><span><Coins size={15} aria-hidden="true" /> Fichas fictícias, sem valor monetário.</span><button type="button" disabled={running || !ready} onClick={() => dialog.current?.showModal()}><RotateCcw size={14} aria-hidden="true" /> Reiniciar sessão</button></footer>
+        <footer><span><Coins size={15} aria-hidden="true" /> Dólares fictícios do RPG, sem valor monetário.</span><button type="button" disabled={!!pending || !wallet} onClick={() => restart.current?.showModal()}><RotateCcw size={14} aria-hidden="true" /> Reiniciar saldo</button></footer>
       </main>
-      <dialog ref={dialog} aria-labelledby="reset-title">
-        <div className="dialog-top"><h2 id="reset-title">Reiniciar sessão?</h2><button type="button" aria-label="Fechar" onClick={() => dialog.current?.close()}><X size={21} /></button></div>
-        <p>Seu saldo atual será substituído por 500 fichas.</p>
-        <div className="dialog-actions"><button type="button" onClick={() => dialog.current?.close()}>Cancelar</button><button className="spin" type="button" onClick={reset}>Reiniciar</button></div>
+      <dialog ref={rules} aria-labelledby="rules-title">
+        <div className="dialog-top"><h2 id="rules-title">Regras da Cova</h2><button type="button" aria-label="Fechar" onClick={() => rules.current?.close()}><X size={21} /></button></div>
+        <p>A aposta é descontada antes do pagamento. O sorteio é feito no servidor e cada um dos três rolos é independente.</p>
+        <p>O jogo tem retorno teórico de {percent.format(rtp)} no longo prazo e chance de prêmio de {percent.format(hitRate)} por rodada. Três Tigres pagam 450×.</p>
+        <p>A carteira é salva no Firebase e vinculada ao navegador. Ela começa com {money(startingBalance)} fictícios.</p>
+      </dialog>
+      <dialog ref={restart} aria-labelledby="reset-title">
+        <div className="dialog-top"><h2 id="reset-title">Reiniciar saldo?</h2><button type="button" aria-label="Fechar" onClick={() => restart.current?.close()}><X size={21} /></button></div>
+        <p>Sua carteira volta a {money(startingBalance)} e a lista de rodadas é limpa.</p>
+        <div className="dialog-actions"><button type="button" onClick={() => restart.current?.close()}>Cancelar</button><button className="spin" type="button" onClick={() => { restart.current?.close(); void act("reset"); }}>Reiniciar</button></div>
       </dialog>
     </>
   );

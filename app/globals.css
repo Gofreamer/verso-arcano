@@ -97,3 +97,51 @@ dialog p { font-size: 14px; color: var(--soft); }
 }
 @media (prefers-reduced-motion: reduce) { .rolling .reel > :first-child { animation: none; } }
 
+.top-actions { display: flex; align-items: center; gap: 12px; }
+.quiet, .side-switch button, .quick-stakes button, .inline-error button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  border: 1px solid var(--line); border-radius: 7px; background: #101b15;
+  color: var(--soft); min-height: 38px; padding: 6px 11px; font-size: 12px; font-weight: 650;
+}
+.quiet:hover, .quick-stakes button:hover, .side-switch button:hover { color: var(--ink); border-color: #786844; }
+.wallet { padding: 8px 14px; }
+.hero { min-height: 280px; }
+.hero-copy { padding-top: 27px; padding-bottom: 27px; }
+h1 { font-size: clamp(49px, 7.5vw, 91px); }
+h1 > span { display: block; }
+.summary-bar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 14px; border: 1px solid var(--line); border-radius: 9px; background: #121d16; }
+.summary-bar > div { padding: 10px 14px; display: grid; gap: 4px; }
+.summary-bar > div + div { border-left: 1px solid var(--line); }
+.summary-bar span { color: var(--soft); font-size: 9px; letter-spacing: .09em; font-weight: 750; }
+.summary-bar strong { color: var(--gold); font-size: 15px; white-space: nowrap; }
+.controls { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.amount { display: flex; gap: 8px; align-items: center; background: #0b1510; min-height: 44px; border: 1px solid #405043; border-radius: 7px; padding: 0 11px; }
+.amount:focus-within { outline: 2px solid var(--gold); outline-offset: 2px; }
+.amount span { color: var(--gold); font-size: 13px; }
+.amount input { width: 100%; min-width: 0; color: var(--ink); background: none; border: 0; outline: none; font: 700 16px "Segoe UI", sans-serif; }
+.quick-stakes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.quick-stakes button { min-height: 33px; padding: 5px 9px; }
+.side-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: #0b1510; border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
+.side-switch button { border-color: transparent; min-height: 34px; background: transparent; }
+.side-switch button[aria-pressed=true], .quick-stakes button[aria-pressed=true] { color: var(--gold); background: #2a261a; border-color: #625336; }
+.paytable .round-history { list-style: none; padding: 0; margin: 7px 0 0; }
+.round-history li { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.round-history small { display: block; color: var(--soft); }
+.inline-error { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 10px; font-size: 13px; color: #fcc58f; }
+.inline-error button { min-height: 33px; color: var(--gold); }
+dialog p + p { margin-top: 10px; }
+@media (max-width: 450px) {
+  .top-actions { gap: 5px; }
+  .quiet { padding: 5px 7px; }
+  .quiet span { display: none; }
+  .wallet { padding: 6px; gap: 5px; }
+  .wallet > svg { display: none; }
+  .wallet strong { font-size: 14px; }
+  .brand { gap: 6px; font-size: 16px; }
+  .brand-mark { width: 32px; height: 32px; }
+  .summary-bar > div { padding: 8px 5px; }
+  .summary-bar span { font-size: 8px; }
+  .summary-bar strong { font-size: 12px; }
+}
+@media (max-width: 330px) { .controls { grid-template-columns: 1fr; } }
+
