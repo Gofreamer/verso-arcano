@@ -1,0 +1,35 @@
+"use client";
+import {useEffect,useState,type ReactNode} from "react";
+import {Spade,Sparkles,Shield,LogOut} from "lucide-react";
+import {minStake,maxStake,validStake} from "./slot";
+type Player={uid:string;email:string;admin:boolean};
+type Hand={cards:number[];dealer:number[];stake:number;payout:number;result:string};
+type Balance={balance:number;revision:number;hand?:Hand};
+const money=(n:number)=>"US$ "+n.toLocaleString("pt-BR");
+async function api(path:string,body?:object){
+  const res=await fetch("/api/"+path,{cache:"no-store",method:body?"POST":"GET",headers:{"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});
+  const data=await res.json();if(!res.ok)throw Error(data.error||"Falha de conexão.");return data;
+}
+function Cards({cards,hidden=false}:{cards:number[];hidden?:boolean}){
+  return <div className="playing-cards">{cards.map((n,i)=><span key={i} className={Math.floor(n/13)%2?"red":""}>{["A","2","3","4","5","6","7","8","9","10","J","Q","K"][n%13]}<b>{"♠♥♣♦"[Math.floor(n/13)]}</b></span>)}{hidden&&<span className="back">✦</span>}</div>;
+}
+export default function Club({slot}:{slot:ReactNode}){
+ const [user,U]=useState<Player|null>(null),[wallet,W]=useState<Balance>(),[tab,T]=useState("slot"),[mode,M]=useState("login"),[email,E]=useState(""),[password,P]=useState(""),[busy,B]=useState(true),[msg,S]=useState(""),[stake,A]=useState(1000),[target,Q]=useState(""),[other,O]=useState<Balance>(),[recipient,R]=useState(""),[delta,D]=useState(1000);
+ const [players,Players]=useState<{id:string;email:string;balance:number}[]>([]),[cursor,Cursor]=useState("");
+ async function list(page=""){const data=await api("cassino",{action:"players",cursor:page});Players(prev=>page?[...prev,...data.players]:data.players);Cursor(data.cursor);}
+ async function load(){
+   const {player}=await api("conta");U(player);
+   if(player){let {wallet:w}=await api("cassino");if(w.revision===0)w=(await api("cassino",{action:"activate",revision:0})).wallet;W(w);}
+ }
+ async function run(work:()=>Promise<void>){B(true);S("");try{await work();}catch(e){S(e instanceof Error?e.message:"Falha de conexão.");}finally{B(false);}}
+ useEffect(()=>{void run(load);},[]);
+ async function action(action:string){try{W((await api("cassino",{action,stake,revision:wallet?.revision})).wallet);}catch(e){await load();throw e;}}
+ if(!user)return <main className="club-login"><section className="hero"><div className="hero-copy"><p className="eyebrow">VERSO ARCANO · CLUBE DE JOGOS</p><h1>A Cova <span>do <em>Tigre</em></span></h1></div></section><form className="club-form panel" onSubmit={e=>{e.preventDefault();void run(async()=>{await api("conta",{action:mode,email,password});if(mode==="recover"){S("Confira sua caixa de entrada.");return;}await load();P("");});}}><h2>{mode==="signup"?"Criar conta":mode==="recover"?"Recuperar acesso":"Entrar no clube"}</h2><label>E-mail<input type="email" autoComplete="email" required value={email} onChange={e=>E(e.target.value)}/></label>{mode!=="recover"&&<label>Senha<input type="password" autoComplete={mode==="signup"?"new-password":"current-password"} required minLength={6} value={password} onChange={e=>P(e.target.value)}/></label>}<button className="spin" disabled={busy}>{busy?"Aguarde…":mode==="recover"?"Enviar link":mode==="signup"?"Cadastrar":"Entrar"}</button><div className="club-links">{["login","signup","recover"].filter(x=>x!==mode).map(x=><button key={x} type="button" onClick={()=>{M(x);S("");}}>{x==="login"?"Entrar":x==="signup"?"Criar conta":"Esqueci a senha"}</button>)}</div><p role="status">{msg}</p></form></main>;
+ const hand=wallet?.hand;
+ return <><nav className="club-nav" aria-label="Mesas do clube">{[["slot","Caça-níquel",Sparkles],["cards","Blackjack",Spade],...(user.admin?[["admin","Administração",Shield]]:[])].map(entry=>{const [id,label,Icon]=entry as [string,string,typeof Spade];return <button key={id} disabled={busy} aria-pressed={tab===id} onClick={()=>void run(async()=>{T(id);await load();if(id==="admin")await list();})}><Icon size={16}/>{label}</button>;})}<button disabled={busy} onClick={()=>void run(async()=>{await api("conta",{action:"logout"});U(null);W(undefined);O(undefined);T("slot");M("login");})}><LogOut size={16}/>Sair</button></nav>
+ {msg&&<p className="club-message" role="status">{msg}</p>}
+ {tab==="slot"?slot:<main><div className="club-heading"><div><p className="eyebrow">VERSO ARCANO</p><h1>{tab==="cards"?"Blackjack":"Tesouraria"}</h1></div><strong>{wallet?money(wallet.balance):"…"}</strong></div>
+ {tab==="cards"?<section className="felt"><div className="hand"><small>BANCA</small>{hand?<Cards cards={hand.dealer} hidden={!hand.result}/>:<p>Aguardando distribuição</p>}</div><div className="felt-rule">BLACKJACK PAGA 3:2 · BANCA PARA EM 17</div><div className="hand"><small>SUA MÃO</small>{hand&&<Cards cards={hand.cards}/>}</div><p role="status">{hand?.result && hand.result+" · "+money(hand.payout)}</p><div className="table-actions">{hand&&!hand.result?<><button className="spin" disabled={busy} onClick={()=>void run(()=>action("hit"))}>Pedir carta</button><button className="quiet" disabled={busy} onClick={()=>void run(()=>action("stand"))}>Parar</button></>:<><label>Aposta em US$<input type="number" min={minStake} max={maxStake} value={stake} onChange={e=>A(Number(e.target.value))}/></label><button className="spin" disabled={busy||!validStake(stake)||stake>(wallet?.balance??0)} onClick={()=>void run(()=>action("deal"))}>Distribuir cartas</button></>}</div><p>Seis baralhos por mão. Ás vale 1 ou 11. Vitória paga 1:1 e empate devolve a aposta.</p></section>:
+ <section className="panel club-form"><h2>Ajustar carteira</h2><label>Selecionar jogador<select value={target} onChange={e=>{Q(e.target.value);O(undefined);}}><option value="">Escolha uma carteira</option>{players.map(p=><option key={p.id} value={p.id}>{p.email}</option>)}</select></label>{cursor&&<button className="quiet" onClick={()=>void run(()=>list(cursor))}>Carregar mais jogadores</button>}<label>ID do jogador<input value={target} onChange={e=>{Q(e.target.value.trim());O(undefined);}}/></label><button className="quiet" disabled={busy||!target} onClick={()=>void run(async()=>{const d=await api("cassino",{action:"inspect",target});O(d.wallet);R(d.email);})}>Consultar jogador</button>{other&&<><strong>{recipient} · {money(other.balance)}</strong><label>Valor em dólares<input type="number" min="1" step="1" value={delta} onChange={e=>D(Number(e.target.value))}/></label><div className="table-actions">{[1,-1].map(sign=><button className="quiet" key={sign} disabled={busy||!Number.isSafeInteger(delta)||delta<=0||(sign<0&&delta>other.balance)} onClick={()=>void run(async()=>{const d=await api("cassino",{action:"adjust",target,delta:sign*delta,revision:other.revision});O(d.wallet);S("Saldo atualizado.");await load();})}>{sign>0?"Creditar":"Debitar"}</button>)}</div></>}</section>}</main>}
+ <div className="account-line">{user.email} · ID do jogador <code>{user.uid}</code></div></>;
+}

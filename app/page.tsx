@@ -1,6 +1,7 @@
 "use client";
 
 import { CircleHelp, Coins, Crown, Flame, Gem, History, Leaf, Moon, RotateCcw, Sparkles, Wallet as WalletIcon, X } from "lucide-react";
+import Club from "./club";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { hitRate, initialReels, maxStake, minStake, rtp, startingBalance, symbols, validStake, type SymbolId, type Wallet } from "./slot";
 
@@ -17,7 +18,8 @@ function Emblem({ id }: { id: SymbolId }) {
   return <Icon aria-hidden="true" strokeWidth={1.45} />;
 }
 
-export default function Home() {
+export default function Home(){return <Club slot={<Slot/>}/>;}
+function Slot() {
   const [wallet, setWallet] = useState<Wallet>();
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<"spin" | "reset">();
@@ -26,7 +28,7 @@ export default function Home() {
   const [mode, setMode] = useState<"prizes" | "history">("prizes");
   const active = useRef(false);
   const rules = useRef<HTMLDialogElement>(null);
-  const restart = useRef<HTMLDialogElement>(null);
+
   const stake = Number(amount);
   const round = wallet?.rounds[0];
   const running = pending === "spin";
@@ -50,7 +52,7 @@ export default function Home() {
 
   useEffect(() => { void refresh(); }, [refresh]);
 
-  async function act(action: "spin" | "reset") {
+  async function act(action: "spin") {
     if (active.current || !wallet || (action === "spin" && (!validStake(stake) || stake > wallet.balance))) return;
     active.current = true;
     setPending(action);
@@ -146,20 +148,15 @@ export default function Home() {
             ) : <p>Suas últimas rodadas aparecem aqui.</p>}
           </aside>
         </div>
-        <footer><span><Coins size={15} aria-hidden="true" /> Dólares fictícios do RPG, sem valor monetário.</span><button type="button" disabled={!!pending || !wallet} onClick={() => restart.current?.showModal()}><RotateCcw size={14} aria-hidden="true" /> Reiniciar saldo</button></footer>
+        <footer><span><Coins size={15} aria-hidden="true" /> Dólares fictícios do RPG, sem valor monetário.</span></footer>
       </main>
       <dialog ref={rules} aria-labelledby="rules-title">
         <div className="dialog-top"><h2 id="rules-title">Regras da Cova</h2><button type="button" aria-label="Fechar" onClick={() => rules.current?.close()}><X size={21} /></button></div>
         <p>A aposta é descontada antes do pagamento. O sorteio é feito no servidor e cada um dos três rolos é independente.</p>
         <p>O jogo tem retorno teórico de {percent.format(rtp)} no longo prazo e chance de prêmio de {percent.format(hitRate)} por rodada. Três Tigres pagam 450×.</p>
-        <p>A carteira é salva no Firebase e vinculada ao navegador. Ela começa com {money(startingBalance)} fictícios.</p>
+        <p>A carteira é salva no Firebase e vinculada à sua conta. Ela começa com {money(startingBalance)} fictícios.</p>
       </dialog>
-      <dialog ref={restart} aria-labelledby="reset-title">
-        <div className="dialog-top"><h2 id="reset-title">Reiniciar saldo?</h2><button type="button" aria-label="Fechar" onClick={() => restart.current?.close()}><X size={21} /></button></div>
-        <p>Sua carteira volta a {money(startingBalance)} e a lista de rodadas é limpa.</p>
-        <div className="dialog-actions"><button type="button" onClick={() => restart.current?.close()}>Cancelar</button><button className="spin" type="button" onClick={() => { restart.current?.close(); void act("reset"); }}>Reiniciar</button></div>
-      </dialog>
+
     </>
   );
 }
-

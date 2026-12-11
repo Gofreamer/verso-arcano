@@ -1,68 +1,55 @@
-import { randomBytes, createHash } from "node:crypto";
-import { NextRequest, NextResponse } from "next/server";
-import { spin, startingBalance, validStake, type Wallet } from "../../slot";
-import { readWallet, writeWallet } from "./firestore";
+import {NextRequest,NextResponse} from "next/server";
+import {player} from "../conta/auth";
+import {deal,finish,type Hand} from "./cards";
+import {readWallet,writeWallet,listPlayers} from "./firestore";
+import {startingBalance,validStake,spin,type Wallet} from "../../slot";
 
-const cookie = "cova_wallet";
-const guestToken = /^[a-f0-9]{64}$/;
-const initial = (): Wallet => ({ balance: startingBalance, revision: 0, rounds: [] });
-const identify = (token: string) => createHash("sha256").update(token).digest("hex");
-const json = (body: object, status = 200) => NextResponse.json(body, {
-  status, headers: { "Cache-Control": "no-store" },
-});
-
-export async function GET(request: NextRequest) {
-  try {
-    const existing = request.cookies.get(cookie)?.value;
-    if (existing && guestToken.test(existing)) {
-      const record = await readWallet(identify(existing));
-      return json({ wallet: record?.wallet ?? initial() });
-    }
-    const response = json({ wallet: initial() });
-    response.cookies.set(cookie, randomBytes(32).toString("hex"), {
-      httpOnly: true, sameSite: "strict", secure: request.nextUrl.protocol === "https:",
-      path: "/api/cassino", maxAge: 60 * 60 * 24 * 90,
-    });
-    return response;
-  } catch (error) {
-    console.error("Casino GET", error);
-    return json({ error: "Não foi possível carregar a carteira." }, 503);
-  }
+type Account=Wallet & {hand?:Hand;email?:string;adjustments?:{by:string;delta:number;at:string}[]};
+const empty=():Account=>({balance:startingBalance,revision:0,rounds:[]});
+function visible(w:Account){
+  const h=w.hand;
+  return {balance:w.balance,revision:w.revision,rounds:w.rounds,hand:h?{cards:h.cards,dealer:h.result?h.dealer:[h.dealer[0]],result:h.result,stake:h.stake,payout:h.payout}:null};
 }
-
-export async function POST(request: NextRequest) {
-  if (request.headers.get("origin") !== request.nextUrl.origin) {
-    return json({ error: "Origem da solicitação inválida." }, 403);
-  }
-  const token = request.cookies.get(cookie)?.value;
-  if (!token || !guestToken.test(token)) return json({ error: "Recarregue para iniciar sua sessão." }, 401);
-  const body = await request.json().catch(() => null);
-  if (!body || !Number.isSafeInteger(body.revision) || body.revision < 0) {
-    return json({ error: "Solicitação inválida." }, 400);
-  }
-  if (body.action !== "reset" && (body.action !== "spin" || !validStake(body.stake))) {
-    return json({ error: "A aposta deve ser de US$ 1.000 a US$ 500.000, em dólares inteiros." }, 400);
-  }
-
-  try {
-    const id = identify(token);
-    const record = await readWallet(id);
-    const wallet = record?.wallet ?? initial();
-    if (body.revision !== wallet.revision) return json({ error: "Saldo atualizado. Confira a última rodada.", wallet }, 409);
-    if (body.action === "spin" && body.stake > wallet.balance) return json({ error: "Saldo insuficiente.", wallet }, 400);
-
-    const round = body.action === "spin" ? { id: crypto.randomUUID(), stake: body.stake, ...spin(body.stake) } : null;
-    const next: Wallet = round ? {
-      balance: wallet.balance - round.stake + round.prize,
-      revision: wallet.revision + 1,
-      rounds: [round, ...wallet.rounds].slice(0, 8),
-    } : { ...initial(), revision: wallet.revision + 1 };
-    if (await writeWallet(id, next, record?.updateTime)) return json({ wallet: next });
-    const latest = await readWallet(id);
-    return json({ error: "Saldo atualizado. Confira a última rodada.", wallet: latest?.wallet ?? initial() }, 409);
-  } catch (error) {
-    console.error("Casino POST", error);
-    return json({ error: "A carteira está indisponível. Confira o saldo antes de tentar novamente." }, 503);
-  }
+const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
+export async function GET(){
+  try{
+    const user=await player();if(!user)return json({error:"Entre para jogar."},401);
+    const record=await readWallet("user_"+user.uid);
+    return json({wallet:visible(record?.wallet??empty()),player:user});
+  }catch{return json({error:"Carteira indisponível."},503);}
 }
-
+export async function POST(req:NextRequest){
+  if(req.headers.get("origin")!==req.nextUrl.origin)return json({error:"Origem inválida."},403);
+  try{
+    const user=await player();if(!user)return json({error:"Entre para jogar."},401);
+    const b=await req.json();
+    if(b.action==="players")return user.admin?json(await listPlayers(typeof b.cursor==="string"?b.cursor:"")):json({error:"Acesso restrito."},403);
+    const managing=b.action==="inspect"||b.action==="adjust";
+    if(managing&&!user.admin)return json({error:"Acesso restrito."},403);
+    if(managing && !/^[a-zA-Z0-9_-]{1,128}$/.test(b.target??""))return json({error:"ID de jogador inválido."},400);
+    const id="user_"+(managing?b.target:user.uid);
+    const record=await readWallet(id);
+    if(managing&&!record)return json({error:"Carteira ainda não ativada."},404);
+    const w:Account=record?.wallet??empty();
+    if(b.action==="inspect")return json({wallet:visible(w),email:w.email});
+    if(b.revision!==w.revision)return json({error:"Carteira atualizada em outra aba. Confira o saldo.",wallet:visible(w)},409);
+    if(b.action==="activate" && record)return json({wallet:visible(w)});
+    if(b.action==="adjust"){
+      if(!Number.isSafeInteger(b.delta)||!b.delta||w.balance+b.delta<0||Math.abs(w.balance+b.delta)>Number.MAX_SAFE_INTEGER/4)return json({error:"Ajuste inválido ou saldo insuficiente."},400);
+      w.balance+=b.delta;w.adjustments=[{by:user.uid,delta:b.delta,at:new Date().toISOString()},...(w.adjustments??[])].slice(0,25);
+    }else if(b.action==="deal"||b.action==="spin"){
+      if(!validStake(b.stake)||w.balance<b.stake)return json({error:"Confira a aposta e o saldo."},400);
+      if(b.action==="deal"&&w.hand&&!w.hand.result)return json({error:"Conclua sua mão em andamento."},400);
+      w.balance-=b.stake;
+      if(b.action==="deal"){w.hand=deal(b.stake);w.balance+=w.hand.payout;}
+      else{const round={...spin(b.stake),id:crypto.randomUUID(),stake:b.stake};w.balance+=round.prize;w.rounds=[round,...w.rounds].slice(0,8);}
+    }else if(b.action==="hit"||b.action==="stand"){
+      if(!w.hand||w.hand.result)return json({error:"A mão terminou."},400);
+      finish(w.hand,b.action==="hit");w.balance+=w.hand.payout;
+    }else if(b.action!=="activate")return json({error:"Ação inválida."},400);
+    if(!managing)w.email=user.email;
+    w.revision++;
+    if(!await writeWallet(id,w,record?.updateTime))return json({error:"Carteira atualizada. Recarregue antes de continuar."},409);
+    return json({wallet:visible(w),email:w.email});
+  }catch{return json({error:"Não foi possível atualizar a carteira. Recarregue para conferir."},503);}
+}

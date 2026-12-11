@@ -1,10 +1,9 @@
 # A Cova do Tigre
 
-Caça-níquel de taverna para RPG, com dólares fictícios. A carteira começa em US$ 1.000.000 e é vinculada ao cookie de sessão do navegador. O Firestore guarda o saldo e até oito rodadas por carteira. Navegadores diferentes usam carteiras próprias.
+Clube de jogos de RPG com dólares fictícios, caça-níquel e blackjack. O Firebase Authentication gerencia contas por e-mail e senha. O servidor lê e atualiza carteiras no Firestore usando a conta de serviço do Worker. Cada UID recebe uma carteira própria com US$ 1.000.000. As carteiras anônimas antigas permanecem separadas.
 
-A aposta vai de US$ 1.000 a US$ 500.000 em dólares inteiros. Pares de Lua ou Chama pagam 2× e trincas pagam o multiplicador indicado na tabela. O retorno teórico e a chance de prêmio são calculados a partir dos pesos em `app/slot.ts`.
+O painel Administração permite escolher um jogador, consultar seu saldo e creditar ou debitar dólares. Configure FIREBASE_INITIAL_MASTER_UID com o UID do mestre. A conta proprietária do projeto também recebe acesso após verificar seu e-mail no Firebase. Ajustes concorrentes usam revisão e precondição de escrita.
 
-Use `pnpm install --frozen-lockfile` e `pnpm dev` para desenvolvimento local. Rode `pnpm check` e `pnpm build` para validar o projeto. Para publicar no Worker existente, execute `pnpm build:cloudflare` e `pnpm deploy:cloudflare` em ambiente autenticado.
+Defina FIREBASE_PROJECT_ID, FIREBASE_API_KEY, FIREBASE_CLIENT_EMAIL e FIREBASE_PRIVATE_KEY no ambiente do servidor. Ative o provedor e-mail/senha no Firebase. Guarde a chave privada como segredo.
 
-Configure `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL` e `FIREBASE_PRIVATE_KEY` em `.env.local` para desenvolvimento. Na Cloudflare, use as variáveis de execução e armazene a chave como segredo. A conta de serviço precisa ler e gravar no Firestore. A coleção `casino_wallets` surge na primeira rodada ou reinício. O navegador acessa apenas a API do site.
-
+Use pnpm install --frozen-lockfile e pnpm dev para desenvolver. Execute pnpm build para validar. A Cloudflare publica a branch main com pnpm build:cloudflare e pnpm deploy:cloudflare.

@@ -68,3 +68,16 @@ export async function writeWallet(id: string, wallet: Wallet, updateTime?: strin
   return true;
 }
 
+export async function listPlayers(cursor:string) {
+  const project=process.env.FIREBASE_PROJECT_ID;
+  const endpoint=new URL("https://firestore.googleapis.com/v1/projects/"+project+"/databases/(default)/documents/casino_wallets");
+  endpoint.searchParams.set("pageSize","100");
+  if(cursor)endpoint.searchParams.set("pageToken",cursor);
+  const response=await fetch(endpoint,{cache:"no-store",headers:{Authorization:"Bearer "+await authorize()}});
+  if(!response.ok)throw Error("Listagem indisponível");
+  const data=await response.json() as {nextPageToken?:string;documents?:{name:string;fields:{state:{stringValue:string}}}[]};
+  return {players:(data.documents??[]).filter(d=>d.name.split("/").pop()?.startsWith("user_")).map(d=>{
+    const w=JSON.parse(d.fields.state.stringValue);
+    return {id:d.name.split("/").pop()!.slice(5),email:String(w.email),balance:Number(w.balance)};
+  }),cursor:data.nextPageToken??""};
+}
