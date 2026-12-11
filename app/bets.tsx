@@ -44,7 +44,9 @@ export default function Bets({ admin, balance, onBalance }: { admin:boolean;bala
         setMessage(data.error);
         return false;
       }
-      setMessage("Operação registrada.");
+      setMessage("action" in command && command.action === "close"
+        ? "Apostas fechadas. Os bilhetes aceitos aguardam o resultado."
+        : "Operação registrada.");
       try { await load(); } catch { setMessage("Operação registrada. Atualize a lista para ver o resultado."); }
       return true;
     } catch {
@@ -154,6 +156,7 @@ function MarketCard({ market, admin, busy, balance, send }: {market:ListedMarket
   return <article className="panel market-card">
     <header><div><small>{market.competition || (market.kind==="match"?"Confronto":"Mercado personalizado")}</small><h2>{market.title}</h2></div><span className="bet-status" data-status={market.status}>{status[market.status]}</span></header>
     {market.moved && <p className="bet-note">Movimento simulado da casa</p>}
+    {market.status === "closed" && <p className="bet-note">Apostas encerradas. Os bilhetes aceitos aguardam a definição do vencedor.</p>}
     <div className="bet-options">{market.options.map((option,index)=><button key={index} type="button" disabled={busy||market.status!=="open"}
       aria-pressed={choice===index} onClick={()=>{setChoice(index);betId.current=undefined;}}>
       <span>{option.label}{market.winner===index ? " · Vencedor" : ""}</span><strong>{formatOdds(option.odds)}</strong>
@@ -192,7 +195,9 @@ function MarketCard({ market, admin, busy, balance, send }: {market:ListedMarket
         </div>
       </details>}
       <div className="bets-actions">
-        {market.status==="open" ? <button className="quiet" disabled={busy} onClick={()=>void command("close")}>Fechar apostas</button>
+        {market.status==="open" ? <button className="quiet" disabled={busy} onClick={async()=>{
+          if (await command("close")) {setChoice(undefined);setResolution(undefined);setPreview(false);}
+        }}>Fechar apostas</button>
           : <button className="quiet" disabled={busy} onClick={()=>setResolution("settle")}>Definir vencedor</button>}
         <button className="quiet" disabled={busy} onClick={()=>setResolution("cancel")}>Cancelar mercado</button>
       </div>
