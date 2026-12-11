@@ -17,6 +17,7 @@ export async function player() {
   if (!response.ok) { if(response.status===400) return null; throw new Error("Firebase indisponível"); }
   const token = await response.json();
   const account = (await identity("lookup",{idToken:token.id_token})).users[0];
-  const admin = account.emailVerified === true && account.email?.toLowerCase() === "richardsiva12@gmail.com";
+  const admin = account.email?.toLowerCase() === "richardsiva12@gmail.com" &&
+    (account.emailVerified === true || (!!process.env.CASINO_MASTER_UID && account.localId === process.env.CASINO_MASTER_UID));
   return {uid:String(account.localId), email:String(account.email), admin};
 }
