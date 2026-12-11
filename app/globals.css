@@ -195,3 +195,32 @@ dialog p + p { margin-top: 10px; }
 .club-form select{padding:10px;background:#211923;border:1px solid var(--line);color:var(--ink);border-radius:6px}
 @media(max-width:720px){.blackjack-layout{grid-template-columns:minmax(0,1fr)}.club-heading{margin:22px 0}.table-hand{min-height:100px}}
 @media(prefers-reduced-motion:reduce){.table-card,.rolling .reel.cycling .reel-strip,.rolling .reel.landed .reel-face{animation:none;filter:none}}
+
+.lobby { margin-top: 0; padding-top: clamp(26px, 5vw, 70px); }
+.lobby-heading { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 18px; border-bottom: 1px solid #6b5545; padding-bottom: 20px; margin-bottom: 22px; }
+.lobby-heading p { color: #dcb48f; margin-bottom: 9px; font: 15px Georgia, serif; }
+.lobby-heading h1 { font-size: clamp(45px, 7vw, 84px); letter-spacing: -.045em; line-height: 1; }
+.lobby-balance { display: grid; gap: 4px; background: #201a1e; border: 1px solid #4c3d3c; padding: 12px 17px; }
+.lobby-balance span { color: var(--soft); font-size: 12px; }
+.lobby-balance strong { color: #f2d1a8; font-variant-numeric: tabular-nums; }
+.lobby-games { display: grid; grid-template-columns: 1.25fr 1fr; gap: 13px; }
+.lobby-game { position: relative; display: flex; align-items: end; min-height: clamp(220px, 32vw, 410px); background-color: #33271f; padding: 0; text-align: left; background-size: cover; border: 1px solid #6b5545; transition: border-color .2s, filter .2s; }
+.lobby-game:hover { filter: brightness(1.12); border-color: #e3b98e; }
+.lobby-slot { background-image: linear-gradient(transparent 42%,#150e0cdc),url('/tigre.webp'); background-position: 70% center; }
+.lobby-cards { background-image: linear-gradient(transparent 42%,#150e0cdc),url('/mesa.webp'); background-position: center; }
+.lobby-game-copy { width: 100%; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; padding: clamp(13px, 2.6vw, 28px); color: #f5ddc2; }
+.lobby-game-copy strong { font: 400 clamp(25px, 4vw, 47px)/1 Georgia, serif; display: block; }
+.lobby-game-copy small { display: block; margin-top: 7px; color: #e0cdc1; }
+.club-login { gap: 0; border: 1px solid #634d46; align-items: stretch; }
+.club-login .hero { border: 0; border-radius: 0; min-height: 490px; }
+.club-login .hero::after { border: 0; }
+.club-login .club-form { border: 0; border-radius: 0; align-content: center; padding: clamp(22px, 4vw, 48px); background: #eae0d0; color: #2c2020; }
+.club-login .club-form h2 { font: 400 clamp(29px, 4vw, 44px) Georgia, serif; }
+.club-login .club-form input { background: #f6eee2; color: #2c2020; border-color: #aa9689; }
+.club-login .club-form input:focus-visible,.club-login .club-links button:focus-visible { outline: 2px solid #744039; outline-offset: 2px; }
+.club-login .club-form .spin { background: #522b32; color: #fff0da; border-color: #522b32; }
+.club-login .club-links button { color: #5d3539; }
+.account-line code { overflow-wrap: anywhere; }
+@media(max-width:680px){.lobby-games{grid-template-columns:1fr}.club-login .hero{min-height:235px}.club-login .club-form{min-height:345px}}
+@media(max-width:410px){.club-nav{flex-wrap:wrap}.club-nav button{min-height:40px}}
+@media(prefers-reduced-motion:reduce){.lobby-game{transition:none}}
