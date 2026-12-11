@@ -15,8 +15,13 @@ export default function Club({slot}:{slot:ReactNode}){
  const [players,Players]=useState<{id:string;email:string;balance:number}[]>([]),[cursor,Cursor]=useState("");
  async function list(page=""){const data=await api("cassino",{action:"players",cursor:page});Players(prev=>page?[...prev,...data.players]:data.players);Cursor(data.cursor);}
  async function load(){
-   const {player}=await api("conta");U(player);
-   if(player){let {wallet:w}=await api("cassino");if(w.revision===0)w=(await api("cassino",{action:"activate",revision:0})).wallet;W(w);}
+   const {player}=await api("conta");
+   if(player){
+     let {wallet:w}=await api("cassino");
+     if(w.revision===0)w=(await api("cassino",{action:"activate",revision:0})).wallet;
+     W(w);
+   }
+   U(player);
  }
  async function run(work:()=>Promise<void>){B(true);S("");try{await work();}catch(e){S(e instanceof Error?e.message:"Falha de conexão.");}finally{B(false);}}
  useEffect(()=>{void run(load);},[]);

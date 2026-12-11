@@ -48,7 +48,7 @@ export default function Blackjack({ hand, balance, stake, setStake, busy, action
       <header><h2>Sua rodada</h2><button type="button" className="quiet" aria-label="Regras do blackjack" onClick={() => rules.current?.showModal()}><CircleHelp size={18} /></button></header>
       <div className="table-result" role="status">
         <strong>{busy ? "Aguarde…" : hand?.result || (playing ? "Sua vez" : "Mesa pronta")}</strong>
-        <span>{hand?.result ? `Resultado líquido: ${net > 0 ? "+" : ""}${currency.format(net)}` : playing ? `Aposta: ${currency.format(hand!.stake)}` : "Escolha sua aposta para começar."}</span>
+        {!busy && <span>{hand?.result ? `Resultado líquido: ${net > 0 ? "+" : ""}${currency.format(net)}` : playing ? `Aposta: ${currency.format(hand!.stake)}` : "Escolha sua aposta para começar."}</span>}
       </div>
       {playing ? <div className="decision">
         <button className="spin" disabled={busy} onClick={() => action("hit")}><Plus size={18}/> Pedir carta</button>
