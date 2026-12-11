@@ -81,3 +81,46 @@ export async function listPlayers(cursor:string) {
     return {id:d.name.split("/").pop()!.slice(5),email:String(w.email),balance:Number(w.balance)};
   }),cursor:data.nextPageToken??""};
 }
+
+type StateRecord<T> = { path: string; updateTime: string; value: T };
+type StateDocument = { name: string; updateTime: string; fields: { state: { stringValue: string } } };
+function decodeState<T>(doc: StateDocument): StateRecord<T> {
+  return { path: doc.name.split("/documents/")[1], updateTime: doc.updateTime, value: JSON.parse(doc.fields.state.stringValue) as T };
+}
+function database() {
+  if (!process.env.FIREBASE_PROJECT_ID) throw Error("Projeto Firebase indisponível.");
+  return "projects/" + process.env.FIREBASE_PROJECT_ID + "/databases/(default)/documents";
+}
+async function firestoreFetch(suffix: string, body?: object) {
+  return fetch("https://firestore.googleapis.com/v1/" + database() + suffix, {
+    cache: "no-store", method: body ? "POST" : "GET",
+    headers: { Authorization: "Bearer " + await authorize(), "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+}
+export async function readState<T>(path: string) {
+  const response = await firestoreFetch("/" + path);
+  if (response.status === 404) return null;
+  if (!response.ok) throw Error("Leitura indisponível.");
+  return decodeState<T>(await response.json());
+}
+export async function listStates<T>(collection: string, cursor: string) {
+  const query = new URLSearchParams({ pageSize: "50" });
+  if (cursor) query.set("pageToken",cursor);
+  const response = await firestoreFetch("/" + collection + "?" + query);
+  if (!response.ok) throw Error("Listagem indisponível.");
+  const result = await response.json() as { documents?: StateDocument[]; nextPageToken?: string };
+  return { records: (result.documents ?? []).map(decodeState<T>), cursor: result.nextPageToken ?? "" };
+}
+export async function commitStates(writes: { path: string; value: object; updateTime?: string }[]) {
+  const response = await firestoreFetch(":commit", { writes: writes.map(write => ({
+    update: { name: database() + "/" + write.path, fields: { state: { stringValue: JSON.stringify(write.value) } } },
+    currentDocument: write.updateTime ? { updateTime: write.updateTime } : { exists: false },
+  })) });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    if (["ABORTED","FAILED_PRECONDITION","ALREADY_EXISTS","NOT_FOUND"].includes(body?.error?.status)) return false;
+    throw Error("Gravação indisponível.");
+  }
+  return true;
+}

@@ -321,3 +321,29 @@ dialog p + p { margin-top: 10px; }
   .slot-page .machine,.slot-page .slot-bet,.slot-page .paytable { grid-column:1; grid-row:auto; }
   .slot-page .paytable ul { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
+
+/* Mercados */
+.bets-page { padding-bottom: 24px; }
+.club-shell main > .bets-page { width:100%; }
+.bets-markets,.bets-admin { display:grid; gap:14px; margin:16px 0; }
+.market-card { display:grid; gap:13px; }
+.market-card header { display:flex; align-items:start; justify-content:space-between; gap:10px; }
+.market-card h2 { margin-top:6px; font-size:clamp(18px,3vw,24px); }
+.market-card small,.bet-note { color:var(--soft); font-size:13px; }
+.bet-status { background:#282337; color:#e3d8f9; padding:5px 9px; border-radius:5px; font-size:12px; }
+.bet-status[data-status=open] { background:#233a33; color:#b9f1dc; }
+.bet-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:8px; }
+.bet-options button { text-align:left; background:#151621; border:1px solid var(--line); border-radius:6px; padding:12px; display:flex; justify-content:space-between; gap:12px; }
+.bet-options button[aria-pressed=true] { border-color:#baabf1; background:#33294e; }
+.bet-options strong,.bet-ticket strong { color:var(--gold); }
+.bets-form { display:grid; gap:10px; margin-top:10px; }
+.bets-form label { display:grid; gap:5px; font-size:13px; }
+.bets-form input,.bets-form select { width:100%; min-width:0; min-height:42px; padding:8px; background:#11141c; color:var(--ink); border:1px solid var(--line); border-radius:5px; }
+.bets-pair { display:grid; grid-template-columns:2fr 1fr; gap:10px; }
+.bets-actions,.team-list { display:flex; flex-wrap:wrap; gap:8px; }
+.team-list { padding:0; list-style:none; }
+.team-list li { padding:5px 8px; border:1px solid var(--line); border-radius:4px; }
+.market-admin { display:grid; gap:12px; padding-top:12px; border-top:1px solid var(--line); }
+.bets-page summary { cursor:pointer; width:fit-content; }
+.ticket-history ul { padding:0; list-style:none; }
+.ticket-history li { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; padding:7px 0; border-top:1px solid var(--line); }
