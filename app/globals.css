@@ -268,3 +268,56 @@ dialog p + p { margin-top: 10px; }
   .slot-page .game-layout { grid-template-columns:minmax(0,1fr); gap:12px; }
 }
 @media(max-width:385px) { .club-bar .club-nav { gap:5px; } .club-bar .club-nav button { font-size:11px; padding-inline:3px; } .club-bar .club-nav svg { width:13px; } }
+
+/* Clube: superfícies neutras, controles de jogo e carteira centralizada. */
+:root { background:#0e1015; --panel:#181b24; --line:#303543; --ink:#f1f2f7; --soft:#abb0bf; --gold:#c2b6ff; }
+.club-bar { background:#141720; }
+.club-bar-inner { grid-template-columns:auto 1fr auto auto; gap:24px; }
+.club-wordmark { font:750 17px/1.2 "Segoe UI",sans-serif; color:var(--ink); letter-spacing:-.035em; }
+.club-bar .club-nav button[aria-pressed=true] { border-color:#b9a7ff; color:#ded6ff; }
+.club-account { display:grid; gap:3px; font-variant-numeric:tabular-nums; }
+.club-account span { color:var(--soft); font-size:10px; }
+.club-account strong { color:var(--ink); font-size:14px; white-space:nowrap; }
+.club-profile { width:min(1120px,calc(100% - 36px)); margin:20px auto; font-size:12px; color:var(--soft); }
+.club-profile summary { width:max-content; cursor:pointer; }
+.club-profile p { margin-top:6px; overflow-wrap:anywhere; }
+.club-shell .game-heading h1,.club-shell .club-heading h1,.lobby-heading h1 { font:750 clamp(28px,4vw,44px)/1.1 "Segoe UI",system-ui,sans-serif; letter-spacing:-.045em; }
+.game-heading,.club-heading { margin:28px 0 15px; align-items:center; }
+.game-heading p { font-size:12px; }
+.slot-page .game-layout { grid-template-columns:minmax(248px,290px) minmax(0,1fr); gap:14px; }
+.slot-page .machine { grid-column:2; grid-row:1; padding:clamp(12px,2vw,28px); background:#11141e; }
+.slot-page .slot-bet { grid-column:1;grid-row:1; padding:20px; }
+.slot-page .paytable { grid-column:1/-1; }
+.slot-bet h2 { font-size:19px; margin-bottom:16px; }
+.slot-bet .controls { display:grid; grid-template-columns:1fr; border:0; padding:0; }
+.slot-bet .spin { grid-row:2; }
+.slot-page .machine,.slot-page .paytable,.slot-page .slot-bet,.blackjack-control { border-color:var(--line); border-radius:9px; }
+.cabinet-title { color:#c9bcff; text-align:center; font-size:11px; font-weight:800; letter-spacing:.23em; margin: 2px 0 16px; }
+.slot-page .reels { background:#090b12; border-color:#4b436c; padding:9px; gap:6px; }
+.slot-page .reel { background:#282439; border-color:#46405b; --reel-height:clamp(99px,18vw,216px); }
+.slot-page .reel svg { width:clamp(33px,6vw,78px); stroke-width:1.8; }
+.tiger-medallion { display:inline-block; width:1.2em; height:1.2em; border-radius:50%; background:#553d29 url('/tigre.webp') 84% 44%/260% auto; border:1px solid #bb9a72; }
+.reel .tiger-medallion { font-size:clamp(37px,6vw,74px); }
+.slot-page .won .reel { border-color:#d0bfff; box-shadow:inset 0 0 15px #8665c329; }
+.club-shell .spin { background:#cbbeff; border-color:#cbbeff; color:#201636; }
+.club-shell .spin:hover:enabled { background:#e4dbff; }
+.club-shell .quiet,.club-shell .amount,.club-shell .side-switch,.club-shell .quick-stakes button,.club-shell .club-form input,.club-shell .club-form select { background:#11141c; border-color:var(--line); }
+.club-shell .side-switch button[aria-pressed=true],.club-shell .quick-stakes button[aria-pressed=true] { background:#33294e; border-color:#6e5b99; color:#ece5ff; }
+.slot-page .side-switch { width:min(100%,310px); }
+.slot-page .paytable ul { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:3px 18px; }
+.slot-page .paytable li { border-bottom:1px solid var(--line); padding-block:5px; }
+.club-shell .blackjack-table { background:radial-gradient(ellipse at 50% 45%,#302746,#1c1929 80%); border-color:#504462; }
+.club-shell .table-center { color:#ded4f8; border-color:#74639080; }
+.club-shell .table-result,.lobby-game { background-color:#232131; border-color:#514467; }
+.lobby-heading { border-color:var(--line); }
+.club-login .club-form { background:#e6e3ef; color:#201c2c; }
+.club-login .club-form input { background:#f8f6ff; border-color:#a39aae; color:#171222; }
+.club-login .club-form .spin { background:#3b295a; border-color:#3b295a; color:#fff; }
+.club-login .club-links button { color:#4c3869; }
+@media(max-width:760px) {
+  .club-bar-inner { grid-template-columns:minmax(0,1fr) auto auto; gap:0 12px; }
+  .club-bar .club-nav { grid-column:1/-1; }
+  .slot-page .game-layout { grid-template-columns:minmax(0,1fr); }
+  .slot-page .machine,.slot-page .slot-bet,.slot-page .paytable { grid-column:1; grid-row:auto; }
+  .slot-page .paytable ul { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}

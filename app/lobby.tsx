@@ -1,13 +1,13 @@
 import { ArrowUpRight, Spade, Sparkles } from "lucide-react";
 
-export default function Lobby({ choose, balance }: {
+export default function Lobby({ choose }: {
   choose: (game: "slot" | "cards") => void;
-  balance?: string;
+
 }) {
   return <main className="lobby">
     <header className="lobby-heading">
       <div><p>Verso Arcano</p><h1>Salão de jogos</h1></div>
-      <div className="lobby-balance"><span>Saldo fictício</span><strong>{balance ?? "—"}</strong></div>
+
     </header>
     <div className="lobby-games">
       <button type="button" className="lobby-game lobby-slot" onClick={() => choose("slot")}>
