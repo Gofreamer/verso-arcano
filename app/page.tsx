@@ -90,31 +90,12 @@ function Slot() {
 
   return (
     <>
-      <header className="topbar">
-        <div className="top-inner">
-          <div className="brand"><span className="brand-mark"><Flame size={20} aria-hidden="true" /></span><span>Verso Arcano<small>CLUBE DE JOGOS</small></span></div>
-          <div className="top-actions">
-            <button className="quiet" type="button" aria-label="Regras" onClick={() => rules.current?.showModal()}><CircleHelp size={17} /> <span>Regras</span></button>
-            <div className="wallet"><WalletIcon size={19} aria-hidden="true" /><span><small>CARTEIRA FICTÍCIA</small><strong>{wallet ? money(wallet.balance) : "—"}</strong></span></div>
-          </div>
-        </div>
-      </header>
-      <main>
-        <section className="hero" aria-labelledby="hero-title">
-          <div className="hero-copy">
-            <p className="eyebrow"><Sparkles size={15} aria-hidden="true" /> CASSINO DO RPG</p>
-            <h1 id="hero-title">A Cova <span>do <em>Tigre</em></span></h1>
-            <p>O caça-níquel da taverna. Aposte em dólares fictícios.</p>
-          </div>
-        </section>
-        <div className="summary-bar">
-          <div><span>APOSTA MÍNIMA</span><strong>{money(minStake)}</strong></div>
-          <div><span>APOSTA MÁXIMA</span><strong>{money(maxStake)}</strong></div>
-          <div><span>RTP TEÓRICO</span><strong>{percent.format(rtp)}</strong></div>
-        </div>
+      <main className="slot-page">
+        <header className="game-heading"><div><h1>Caça-níquel</h1><p>A Cova do Tigre</p></div><div className="game-heading-actions"><div className="wallet"><WalletIcon size={17} aria-hidden="true"/><span><small>SALDO FICTÍCIO</small><strong>{wallet ? money(wallet.balance) : "—"}</strong></span></div><button type="button" className="quiet" onClick={() => rules.current?.showModal()}><CircleHelp size={17}/> Regras</button></div></header>
+        <p className="table-limits">{money(minStake)} a {money(maxStake)} por giro <span>·</span> RTP {percent.format(rtp)}</p>
         <div className="game-layout">
-          <section className="machine panel" aria-labelledby="machine-title">
-            <div className="panel-title"><h2 id="machine-title"><Sparkles size={17} aria-hidden="true" /> Caça-níquel</h2><span>3 ROLOS</span></div>
+          <section className="machine panel" aria-label="Máquina de três rolos">
+
             <div className={`reels${running ? " rolling" : ""}${!running && round?.prize ? " won" : ""}`} aria-label="Resultado dos rolos" aria-busy={running}>
               {reels.map((previous, index) => {
                 const landing = running ? landings[index] : undefined;

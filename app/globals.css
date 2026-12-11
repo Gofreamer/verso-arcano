@@ -224,3 +224,47 @@ dialog p + p { margin-top: 10px; }
 @media(max-width:680px){.lobby-games{grid-template-columns:1fr}.club-login .hero{min-height:235px}.club-login .club-form{min-height:345px}}
 @media(max-width:410px){.club-nav{flex-wrap:wrap}.club-nav button{min-height:40px}}
 @media(prefers-reduced-motion:reduce){.lobby-game{transition:none}}
+
+/* Navegação e telas do clube */
+:root { background:#111614; --panel:#1a221e; --line:#38433c; --gold:#e2be85; --ink:#f1eee5; --soft:#b0b9af; }
+.club-bar { position:sticky; top:0; z-index:5; background:#161d19; border-bottom:1px solid var(--line); }
+.club-bar-inner { width:min(1240px,calc(100% - 36px)); margin:auto; display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:30px; }
+.club-wordmark,.club-exit { border:0; background:none; padding:12px 0; }
+.club-wordmark { font:22px Georgia,serif; color:#f2dcc0; }
+.club-exit { display:flex; gap:6px; align-items:center; color:var(--soft); font-size:13px; }
+.club-bar .club-nav { position:static; display:flex; padding:0; background:none; border:0; gap:16px; overflow-x:auto; }
+.club-bar .club-nav button { white-space:nowrap; border:0; border-bottom:2px solid transparent; border-radius:0; min-height:58px; padding:6px 4px; }
+.club-bar .club-nav button:last-child { margin-inline-start:0; }
+.club-bar .club-nav button[aria-pressed=true] { background:none; border-color:var(--gold); color:var(--gold); }
+.club-shell main { width:min(1120px,calc(100% - 36px)); }
+.game-heading { display:flex; flex-wrap:wrap; align-items:end; justify-content:space-between; gap:12px; margin-top:clamp(20px,4vw,46px); }
+.game-heading h1,.club-heading h1 { font:400 clamp(36px,5vw,62px)/1 Georgia,serif; letter-spacing:-.045em; }
+.game-heading p { color:var(--soft); margin-top:8px; font-size:14px; }
+.game-heading-actions { display:flex; align-items:center; gap:8px; }
+.club-shell .wallet,.club-shell .quiet,.club-shell .amount { background:#1b2520; border-color:#46564c; }
+.table-limits { margin-top:14px; padding:11px 0; border-block:1px solid var(--line); color:var(--soft); font-size:12px; }
+.table-limits span { margin-inline:6px; }
+.slot-page .game-layout { grid-template-columns:minmax(0, 1fr) minmax(245px, 300px); gap:18px; align-items:start; }
+.slot-page .machine,.slot-page .paytable,.blackjack-control { background:var(--panel); border:1px solid var(--line); border-radius:10px; }
+.slot-page .machine { padding:clamp(12px,2vw,24px); }
+.slot-page .reels { margin:0; background:#101613; border:1px solid #4c5d52; border-radius:7px; }
+.slot-page .reels::after { display:none; }
+.slot-page .reel { background:#23342b; border-color:#51685b; --reel-height:clamp(78px,16vw,176px); }
+.slot-page .reel svg { filter:none; }
+.slot-page .won .reel { border-color:#d6b47f; }
+.slot-page .controls { padding-top:12px; border-top:1px solid var(--line); }
+.club-shell .spin { background:#e0be87; border-color:#e0be87; color:#211c14; }
+.club-shell .spin:hover:enabled { background:#f2d6a7; }
+.club-shell .side-switch,.club-shell .quick-stakes button { background:#17201b; border-color:var(--line); }
+.club-shell .side-switch button[aria-pressed=true],.club-shell .quick-stakes button[aria-pressed=true] { background:#2e3e34; border-color:#587262; color:#f2d9aa; }
+.club-shell .blackjack-table { border-color:#4f6253; background:radial-gradient(ellipse,#2a4a39,#192b23 80%); box-shadow:none; border-radius:10px; }
+.club-shell .table-center { border-color:#92a49155; color:#ebd1ab; }
+.club-shell .table-result { background:#26372d; border-color:#4e6556; }
+.lobby-balance { background:#1a221e; border-color:var(--line); }
+@media(max-width:760px) {
+  .club-bar-inner { grid-template-columns:1fr auto; gap:0 12px; }
+  .club-bar .club-nav { grid-row:2;grid-column:1/-1; gap:10px; }
+  .club-bar .club-nav button { min-height:42px; }
+  .slot-page .game-layout { grid-template-columns:minmax(0,1fr); gap:12px; }
+}
+@media(max-width:385px) { .club-bar .club-nav { gap:5px; } .club-bar .club-nav button { font-size:11px; padding-inline:3px; } .club-bar .club-nav svg { width:13px; } }
