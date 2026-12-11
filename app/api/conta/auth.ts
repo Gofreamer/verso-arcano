@@ -17,7 +17,6 @@ export async function player() {
   if (!response.ok) { if(response.status===400) return null; throw new Error("Firebase indisponível"); }
   const token = await response.json();
   const account = (await identity("lookup",{idToken:token.id_token})).users[0];
-  const admin = account.localId === process.env.FIREBASE_INITIAL_MASTER_UID ||
-    (account.emailVerified === true && account.email?.toLowerCase() === "rischardsiva15@gmail.com");
+  const admin = account.emailVerified === true && account.email?.toLowerCase() === "rischardsiva12@gmail.com";
   return {uid:String(account.localId), email:String(account.email), admin};
 }
