@@ -145,3 +145,53 @@ dialog p + p { margin-top: 10px; }
 }
 @media (max-width: 330px) { .controls { grid-template-columns: 1fr; } }
 .club-nav,.club-heading,.table-actions,.club-links,.playing-cards{display:flex;align-items:center;flex-wrap:wrap;gap:12px}.club-nav{justify-content:center;border-bottom:1px solid var(--line);padding:8px;background:#131c17}.club-nav button,.club-links button{display:flex;gap:7px;align-items:center;background:none;border:0;color:var(--soft);padding:9px}.club-nav button[aria-pressed=true]{background:#303020;color:var(--gold);border-radius:6px}.club-login{display:grid;grid-template-columns:1.5fr 1fr;gap:16px;margin:8vh auto}.club-form{display:grid;gap:15px;padding:25px}.club-form label,.table-actions label{display:grid;gap:5px;font-size:13px}.club-form input,.table-actions input{padding:12px;border-radius:6px;background:#0a1410;color:var(--ink);border:1px solid var(--line);width:100%}.club-heading{justify-content:space-between;margin:32px 0}.club-heading h1{font-size:clamp(40px,7vw,75px)}.club-heading strong{color:var(--gold)}.felt{border:6px double #8b744c;border-radius:20px;background:radial-gradient(ellipse at center,#24513f,#112c22 80%);padding:clamp(16px,4vw,48px);text-align:center}.hand{min-height:104px}.hand small,.felt-rule{color:#e0c599;letter-spacing:.15em;font-size:11px}.felt-rule{border-block:1px solid #92856466;padding:12px;margin:12px 0}.playing-cards,.table-actions{justify-content:center;margin:12px 0}.playing-cards span{display:grid;background:#f6efdf;color:#18241d;padding:8px;width:52px;height:74px;border-radius:5px;font:bold 20px Georgia;box-shadow:2px 3px 6px #0005}.playing-cards .red{color:#9b312b}.playing-cards .back{background:#52422c;color:#ebd397;place-items:center;border:3px double #e2bf80}.account-line,.club-message{text-align:center;padding:15px;color:var(--soft);font-size:12px}.club-message{color:var(--gold)}.table-actions label{text-align:left}.club-login .hero{min-height:350px}@media(max-width:670px){.club-login{grid-template-columns:1fr;margin:16px auto}.club-login .hero{min-height:180px}.club-nav{gap:2px}.club-nav button{font-size:12px;padding:7px}}
+
+/* Clube de jogos */
+:root{background:#111015;--ink:#f5edde;--soft:#bcb0af;--gold:#e8b87b;--line:#41343c;--panel:#1b171f}
+.topbar,.club-nav{background:#19151d;border-color:var(--line)}
+.club-nav{position:sticky;top:0;z-index:4;justify-content:flex-start;padding-inline:max(14px,calc((100vw - 1120px)/2));gap:6px}
+.club-nav button{min-height:42px;border:1px solid transparent}
+.club-nav button[aria-pressed=true]{background:#3b2535;border-color:#6c4b57}
+.club-nav button:last-child{margin-inline-start:auto}
+.hero{border-color:#6e5356;background-color:#161320}
+.machine,.paytable{background:linear-gradient(145deg,#241e28,#1b171f);border-color:#4a3948}
+.machine .panel-title,.paytable .panel-title{border-color:var(--line)}
+.summary-bar,.wallet,.quiet,.side-switch,.quick-stakes button,.amount{background:#211923;border-color:var(--line)}
+.reels{background:#130f17;border-color:#9c6a53;padding:13px;position:relative}
+.reels::after{content:"";position:absolute;inset:50% 0 auto;height:1px;background:#e8ae7040;pointer-events:none}
+.reel{--reel-height:clamp(86px,12vw,136px);height:var(--reel-height);display:block;position:relative;background:radial-gradient(ellipse,#4b344b,#261d2b 73%);border-color:#775b68}
+.reel-face,.reel-cell{height:var(--reel-height);display:grid;place-items:center}
+.rolling .reel > :first-child{animation:none}
+.rolling .reel.cycling .reel-strip{animation:reel-scroll .36s linear infinite;filter:blur(1.3px)}
+.rolling .reel.landed .reel-face{animation:reel-stop .18s ease-out both}
+.won .reel{border-color:var(--gold);box-shadow:inset 0 0 18px #cf975740}
+@keyframes reel-scroll{to{transform:translateY(calc(-6 * var(--reel-height)))}}
+@keyframes reel-stop{from{transform:translateY(-14%);opacity:.74}65%{transform:translateY(4%)}to{transform:none;opacity:1}}
+.blackjack-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(245px,318px);gap:16px}
+.blackjack-table{display:grid;gap:14px;min-width:0;padding:24px 15px;text-align:center;border:1px solid #806358;border-radius:16px;background:linear-gradient(#19142035,#261421a8),url("/mesa.webp") center/cover,#281824;box-shadow:inset 0 0 40px #110d14}
+.table-hand{min-height:136px}
+.hand-label{display:flex;justify-content:center;align-items:center;gap:8px;color:#f3d7b9;font-size:13px;font-weight:700}
+.hand-label strong{background:#f4ddc6;color:#322133;border-radius:999px;padding:2px 8px;font-variant-numeric:tabular-nums}
+.table-cards{display:flex;justify-content:center;gap:7px;flex-wrap:wrap;margin-top:10px}
+.table-card{width:clamp(46px,8vw,72px);height:clamp(69px,11vw,102px);display:flex;align-items:center;justify-content:center;position:relative;border:1px solid #bfac96;border-radius:7px;background:linear-gradient(155deg,#fff9e9,#e8dac9);color:#272030;box-shadow:0 7px 16px #100a14a8;font:700 clamp(21px,4vw,38px) Georgia,serif;animation:deal-card .28s ease-out both}
+.table-card span{position:absolute;left:5px;top:4px;font:700 13px/1 Georgia,serif}
+.table-card span:last-child{bottom:4px;right:5px;left:auto;top:auto;transform:rotate(180deg)}
+.table-card span small{display:block;font:inherit}
+.table-card.red{color:#9e2236}
+.table-card.concealed{background:repeating-linear-gradient(45deg,#58354f 0 3px,#3b263c 3px 6px);color:#f0c293;border:4px double #b68968}
+.table-card.placeholder{animation:none;background:#210e2080;box-shadow:none;border:1px dashed #947086}
+@keyframes deal-card{from{opacity:0;transform:translate(14px,-14px) rotate(7deg)}}
+.table-center{display:grid;justify-items:center;gap:4px;color:#f0bc8d;border-block:1px solid #c0927555;padding:12px 0}
+.table-center span{font:700 22px Georgia,serif;letter-spacing:.18em}
+.table-center small{font-size:9px;letter-spacing:.14em}
+.blackjack-control{display:flex;flex-direction:column;gap:18px;padding:20px;background:#201923}
+.blackjack-control header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.blackjack-control h2{font:700 24px Georgia,serif}
+.blackjack-control form,.decision{display:grid;gap:10px}
+.blackjack-control label,.blackjack-control>small{font-size:12px;color:var(--soft)}
+.blackjack-control .quick-stakes{margin:0}
+.table-result{display:grid;gap:6px;background:#2e202d;border:1px solid #624658;padding:12px;border-radius:7px}
+.table-result span{color:var(--soft);font-size:13px}
+.club-form select{padding:10px;background:#211923;border:1px solid var(--line);color:var(--ink);border-radius:6px}
+@media(max-width:720px){.blackjack-layout{grid-template-columns:minmax(0,1fr)}.club-heading{margin:22px 0}.table-hand{min-height:100px}}
+@media(prefers-reduced-motion:reduce){.table-card,.rolling .reel.cycling .reel-strip,.rolling .reel.landed .reel-face{animation:none;filter:none}}

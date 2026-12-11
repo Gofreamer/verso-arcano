@@ -22,7 +22,8 @@ export default function Home(){return <Club slot={<Slot/>}/>;}
 function Slot() {
   const [wallet, setWallet] = useState<Wallet>();
   const [loading, setLoading] = useState(true);
-  const [pending, setPending] = useState<"spin" | "reset">();
+  const [pending, setPending] = useState<"spin">();
+  const [landings, setLandings] = useState<number[]>([]);
   const [amount, setAmount] = useState(String(minStake));
   const [error, setError] = useState("");
   const [mode, setMode] = useState<"prizes" | "history">("prizes");
@@ -55,6 +56,7 @@ function Slot() {
   async function act(action: "spin") {
     if (active.current || !wallet || (action === "spin" && (!validStake(stake) || stake > wallet.balance))) return;
     active.current = true;
+    setLandings([]);
     setPending(action);
     setError("");
     try {
@@ -68,6 +70,14 @@ function Slot() {
         motion && new Promise(resolve => window.setTimeout(resolve, 650)),
       ]);
       const data: ApiResponse = await response.json();
+      if (response.ok && data.wallet?.rounds[0] && motion) {
+        const result = data.wallet.rounds[0];
+        for (let index = 0; index < result.reels.length; index++) {
+          if (index) await new Promise(resolve => window.setTimeout(resolve, 175));
+          setLandings(previous => [...previous, symbols.findIndex(symbol => symbol.id === result.reels[index])]);
+        }
+        await new Promise(resolve => window.setTimeout(resolve, 175));
+      }
       if (data.wallet) setWallet(data.wallet);
       if (!response.ok || !data.wallet) throw new Error(data.error ?? "Não foi possível concluir a solicitação.");
     } catch (cause) {
@@ -106,11 +116,17 @@ function Slot() {
           <section className="machine panel" aria-labelledby="machine-title">
             <div className="panel-title"><h2 id="machine-title"><Sparkles size={17} aria-hidden="true" /> Caça-níquel</h2><span>3 ROLOS</span></div>
             <div className={`reels${running ? " rolling" : ""}${!running && round?.prize ? " won" : ""}`} aria-label="Resultado dos rolos" aria-busy={running}>
-              {reels.map((id, index) => (
-                <div className={`reel ${id}`} key={index} style={{ "--reel-delay": `${index * 55}ms` } as React.CSSProperties}>
-                  <Emblem id={id} /><span className="sr-only">{symbols.find(symbol => symbol.id === id)?.name}</span>
-                </div>
-              ))}
+              {reels.map((previous, index) => {
+                const landing = running ? landings[index] : undefined;
+                const id = landing !== undefined ? symbols[landing].id : previous;
+                const cycling = running && landing === undefined;
+                const strip = [...symbols.slice(index), ...symbols.slice(0, index)];
+                return <div className={`reel ${id}${cycling ? " cycling" : ""}${landing !== undefined ? " landed" : ""}`} key={index}>
+                  {cycling ? <div className="reel-strip" aria-hidden="true">
+                    {[...strip, strip[0]].map((symbol, position) => <span className={`reel-cell ${symbol.id}`} key={position}><Emblem id={symbol.id}/></span>)}
+                  </div> : <div className="reel-face"><Emblem id={id}/><span className="sr-only">{symbols.find(symbol => symbol.id === id)?.name}</span></div>}
+                </div>;
+              })}
             </div>
             <p className={`result${!running && round?.prize ? " result-win" : ""}`} role="status">
               {running ? "Os rolos estão girando…" : round
