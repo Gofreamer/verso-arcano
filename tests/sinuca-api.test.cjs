@@ -1,0 +1,87 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { NextRequest } = require("next/server");
+const { newMatch } = require("../app/sinuca-engine.ts");
+
+// Isolated test process. Only the account and storage boundaries are replaced.
+const rows = new Map();
+const wallet = "casino_wallets/user_test";
+const game = "casino_pool/user_test";
+function put(path, value) {
+  rows.set(path, { path, value, updateTime: crypto.randomUUID() });
+}
+function stub(path, exports) {
+  const id = require.resolve(path);
+  require.cache[id] = { id, loaded: true, exports };
+}
+stub("../app/api/conta/auth.ts", { player: async () => ({ uid: "test" }) });
+stub("../app/api/cassino/firestore.ts", {
+  readState: async path => structuredClone(rows.get(path)),
+  commitStates: async writes => {
+    if (writes.some(w => w.updateTime !== rows.get(w.path)?.updateTime)) return false;
+    for (const w of writes) put(w.path, w.value);
+    return true;
+  },
+});
+const { POST } = require("../app/api/sinuca/route.ts");
+const post = body => POST(new NextRequest("http://localhost/api/sinuca", {
+  method: "POST", headers: {origin:"http://localhost"}, body: JSON.stringify(body),
+}));
+const start = (entry, previous=null) => ({action:"start", id:crypto.randomUUID(), entry, previous});
+const balance = () => rows.get(wallet).value.balance;
+test.beforeEach(() => {
+  rows.clear();
+  put(wallet, {balance:500000, revision:0});
+});
+
+test("rejects invalid stakes, insufficient funds and client rewards", async () => {
+  for (const entry of [undefined, null, "1000", 999, 1000.5, 500001, -1000]) {
+    assert.equal((await post(start(entry))).status, 400);
+  }
+  assert.equal((await post({...start(1000), payout:3000})).status,400);
+  put(wallet,{balance:999,revision:0});
+  assert.equal((await post(start(1000))).status,400);
+  assert.equal(balance(),999);
+  assert.ok(!rows.has(game));
+});
+
+test("concurrent start, retry, abandonment and delayed duplicate", async () => {
+  const first = start(1000);
+  const pair = await Promise.all([post(first),post(first)]);
+  assert.deepEqual(pair.map(r=>r.status).sort(),[200,409]);
+  await post({...first, entry:2000});
+  assert.equal(rows.get(game).value.entry,1000);
+  assert.equal(balance(),499000);
+  for (const current of [first,start(4000,first.id)]) {
+    if(current!==first)assert.equal((await post(current)).status,200);
+    assert.equal((await post({action:"retire",id:current.id,revision:0})).status,200);
+  }
+  assert.equal((await post(first)).status,409);
+  assert.equal(balance(),495000);
+});
+
+for(const entry of [undefined,500000]) {
+  test("single payout from stored entry " + (entry ?? "legacy"), async () => {
+    const {id}=start(entry);
+    const match={...newMatch(72),shots:2,balls:[{id:0,x:450,y:250},{id:8,x:450,y:120}]};
+    put(game,{id,match,revision:2,payout:0,...(entry?{entry}:{})});
+    const shot={action:"shot",id,revision:2,angle:-Math.PI/2,power:.46};
+    assert.equal((await post({...shot,entry:3000})).status,400);
+    const pair=await Promise.all([post(shot),post(shot)]);
+    assert.deepEqual(pair.map(r=>r.status).sort(),[200,409]);
+    assert.equal((await post(shot)).status,409);
+    await post({...shot,revision:3});
+    assert.equal(balance(),500000+3*(entry??1000));
+    assert.equal(rows.get(wallet).value.revision,1);
+  });
+}
+test("draw returns the original maximum entry", async () => {
+  const cmd=start(500000);
+  assert.equal((await post(cmd)).status,200);
+  assert.equal(balance(),0);
+  const active=rows.get(game).value;
+  put(game,{...active,match:{...active.match,shots:59}});
+  await post({action:"shot",id:cmd.id,revision:0,angle:Math.PI,power:.12});
+  assert.equal(rows.get(game).value.match.winner,"draw");
+  assert.equal(balance(),500000);
+});

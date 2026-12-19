@@ -4,12 +4,12 @@ import type { KeyboardEvent, PointerEvent } from "react";
 import { AudioLines, CircleHelp, Crosshair, Medal, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import { aimGuide, chooseBotShot, newMatch, playShot, POCKETS, RADIUS, TABLE_H, TABLE_W } from "./sinuca-engine";
 import type { Ball, Match, Replay, Shot } from "./sinuca-engine";
-import { POOL_ENTRY as ENTRY, POOL_WIN as PRIZE } from "./sinuca-stakes";
+import { LEGACY_ENTRY, minStake, maxStake, poolPayout } from "./sinuca-stakes";
 import "./sinuca.css";
 
-type ServerGame = { id: string; revision: number; match: Match; payout: number };
+type ServerGame = { entry?: number; id: string; revision: number; match: Match; payout: number };
 type Reply = { game: ServerGame | null; balance: number; replay?: Replay; error?: string };
-type Effect = { x: number; y: number; id: number; serial: number };
+type Effect = { ball:Ball; x: number; y: number; id: number; serial: number };
 class PoolConflict extends Error {}
 const COLORS = ["#f9f1d9","#ecc33a","#4871d1","#cf463b","#984cad","#f48b30","#309261","#822a37","#141823","#ecc33a","#4871d1","#cf463b","#984cad","#f48b30","#309261","#822a37"];
 const amount = (value: number) => "US$ " + value.toLocaleString("pt-BR");
@@ -53,12 +53,17 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
   const [mode,setMode] = useState<"practice"|"challenge">("practice");
   const [practice,setPractice] = useState<Match>(()=>newMatch(72));
   const [server,setServer] = useState<ServerGame|null>(null);
+  const [digits,setDigits] = useState(String(minStake));
+  const editing = !server || !!server.match.winner;
+  const entry = editing ? (/^\d+$/.test(digits)?Number(digits):NaN) : server.entry ?? LEGACY_ENTRY;
+  const valid = Number.isInteger(entry) && entry >= minStake && entry <= maxStake;
+  const affordable = valid && entry <= (balance ?? 0);
   const [ready,setReady] = useState(false);
   const [angle,setAngle] = useState(()=>shotAngle(practice));
   const [power,setPower] = useState(.95);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
-  const [pose,setPose] = useState<{shot:Shot;side:"player"|"bot"}|null>(null);
+  const [pose,setPose] = useState<{shot:Shot;offset:number;side:"player"|"bot"}|null>(null);
   const [visible,setVisible] = useState<Ball[]|null>(null);
   const [effects,setEffects] = useState<Effect[]>([]);
   const [sound,setSound] = useState(false);
@@ -112,12 +117,6 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
       return false;
     }
   },[]);
-  useEffect(()=>{
-    const stop = new AbortController();
-    void load(stop.signal,true);
-    return ()=>stop.abort();
-  },[load]);
-
   function toggleSound() {
     const next = !soundRef.current;
     soundRef.current=next;
@@ -146,31 +145,52 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
     });
   },[]);
 
-  const animate = useCallback(async (replay: Replay, before: Ball[], result: Match) => {
+  const animate = useCallback(async (replay: Replay, before: Ball[], result: Match, pulled:boolean) => {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     setVisible(before);
     setEffects([]);
-    setPose({shot:replay.shot,side:replay.side});
-    await new Promise<void>(resolve=>window.setTimeout(resolve,reduce?35:replay.side==="bot"?510:270));
+    if(reduce){
+      playSound("cue");
+      if(result.winner==="player")playSound("win");
+      return;
+    }
+    const duration=replay.side==="bot"?510:pulled?155:260;
+    const reach=8+replay.shot.power*48;
+    const initial=pulled?reach:8;
+    const start=performance.now();
+    await new Promise<void>(resolve=>{
+      visualWait.current=resolve;
+      const stroke=(now:number)=>{
+        const t=clamp((now-start)/duration,0,1);
+        const offset=t<.62 ? initial+(reach+12-initial)*Math.sin(t/.62*Math.PI/2)
+          : (reach+12)*(1-((t-.62)/.38)**2);
+        setPose({shot:replay.shot,side:replay.side,offset});
+        if(t<1)frame.current=requestAnimationFrame(stroke);
+        else {visualWait.current=null;resolve();}
+      };
+      stroke(start);
+    });
     if (!live.current) return;
-    setPose(null);
-    playSound("cue");
-    const frames = replay.frames.length ? replay.frames : [before,result.balls];
-    const interval = reduce ? 15 : Math.min(34,1650/Math.max(1,frames.length-1));
+    const frames = replay.frames.length ? replay.frames.slice(0,-1) : [before,result.balls];
+    const interval = Math.min(34,1850/Math.max(1,frames.length-1));
     let from: number|undefined, last=0, pocketed=new Set<number>(), prior = before;
     lastClack.current=-999;
     await new Promise<void>(resolve=>{
       visualWait.current=resolve;
       const tick=(now:number)=>{
         if(!live.current){visualWait.current=null;resolve();return;}
-        from??=now;
+        if(from===undefined){
+          from=now;
+          setPose(null);
+          playSound("cue");
+        }
         const position=(now-from)/interval;
         const index=Math.min(frames.length-1,Math.floor(position));
         const base=frames[index];
         const next=frames[Math.min(index+1,frames.length-1)];
         const t=clamp(position-index,0,1);
         const byId=new Map(next.map(ball=>[ball.id,ball]));
-        const smooth = reduce ? base : base.map(ball=>{
+        const smooth = base.map(ball=>{
           const follow=byId.get(ball.id);
           return follow ? {...ball,x:ball.x+(follow.x-ball.x)*t,y:ball.y+(follow.y-ball.y)*t} : ball;
         });
@@ -182,9 +202,9 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
             playSound("pocket");
             const flashes=dropped.map(ball=>{
               const pocket=POCKETS.reduce((a,b)=>Math.hypot(b.x-ball.x,b.y-ball.y)<Math.hypot(a.x-ball.x,a.y-ball.y)?b:a);
-              return {x:pocket.x,y:pocket.y,id:ball.id,serial:++seq.current};
+              return {ball,x:pocket.x,y:pocket.y,id:ball.id,serial:++seq.current};
             });
-            if (!reduce) setEffects(old=>[...old.slice(-14),...flashes]);
+            setEffects(old=>[...old.slice(-14),...flashes]);
           } else if(now-lastClack.current>78 && index<frames.length-1){
             const touching = base.some((a,i)=>base.slice(i+1).some(b=>Math.hypot(a.x-b.x,a.y-b.y)<RADIUS*2.13 && (!prior.some(p=>p.id===a.id&&Math.hypot(p.x-a.x,p.y-a.y)<.3) || !prior.some(p=>p.id===b.id&&Math.hypot(p.x-b.x,p.y-b.y)<.3))));
             if(touching){lastClack.current=now;playSound("collision");}
@@ -199,18 +219,20 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
     if(live.current && result.winner==="player") playSound("win");
   },[playSound]);
 
-  const execute = useCallback(async (action:"start"|"shot"|"bot"|"retire", shot?:Shot) => {
+  const execute = useCallback(async (action:"start"|"shot"|"bot"|"retire", shot?:Shot, pulled=false) => {
     if(running.current || (action!=="start" && !game)) return;
     if(action==="shot" && (!shot || game?.turn!=="player" || game.winner)) return;
     if(action==="bot" && (game?.turn!=="bot" || game.winner)) return;
     if(mode==="challenge" && action!=="start" && !server) return;
+    if(drag.current && action!=="shot")cancelDrag();
     running.current=true;
+    if(pulled&&shot)setPose({shot,side:"player",offset:8+48*shot.power});
     setBusy(true);setError("");
     try{
       let result: Match|undefined, replay: Replay|undefined, data: Reply|undefined;
       if(mode==="challenge"){
         if (action==="start") pendingStart.current ??= crypto.randomUUID();
-        data=await request(action==="start" ? {action,id:pendingStart.current} :
+        data=await request(action==="start" ? {action,id:pendingStart.current,entry,previous:server?.id ?? null} :
           {action,id:server?.id,revision:server?.revision,...(shot ? {angle:shot.angle,power:shot.power} : {})});
         if (action==="start") pendingStart.current=null;
         if(!live.current)return;
@@ -226,7 +248,7 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
         if(!live.current)return;
         ({match:result,replay}=playShot(game,shot ?? chooseBotShot(game),true));
       }
-      if(replay && result && game) await animate(replay,game.balls,result);
+      if(replay && result && game) await animate(replay,game.balls,result,pulled);
       if(!live.current)return;
       if(data) setServer(data.game);
       else if(result) setPractice(result);
@@ -242,7 +264,7 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
       running.current=false;
       if(live.current){setVisible(null);setPose(null);setBusy(false);}
     }
-  },[animate,game,load,mode,server]);
+  },[animate,game,load,mode,server,entry]);
   useEffect(()=>{
     if(!game || game.winner || game.turn!=="bot" || busy || error || (mode==="challenge"&&!ready)) return;
     const timer=window.setTimeout(()=>void execute("bot"),260);
@@ -251,22 +273,105 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
 
   function setModeTo(next:"practice"|"challenge") {
     if(next===mode || running.current) return;
-    setError("");setPose(null);setVisible(null);setEffects([]);setShowRetire(false);setMode(next);
+    cancelDrag();setError("");setPose(null);setVisible(null);setEffects([]);setShowRetire(false);setMode(next);
     if(next==="challenge") { setReady(false);void load(); }
     const nextGame=next==="practice"?practice:server?.match;
     if(nextGame) setAngle(shotAngle(nextGame));
   }
-  function point(e:PointerEvent<SVGSVGElement>) {
-    if(!canAim || !white || !table.current) return;
-    const matrix=table.current.getScreenCTM();
-    if(!matrix)return;
+  type Pointer = PointerEvent<SVGSVGElement | HTMLDivElement>;
+  const drag = useRef<{
+    id:number; x:number; y:number; angle:number; previous:number;
+    kind:"aim"|"rail"|"table"; span:number;
+  } | null>(null);
+  const [pull,setPull] = useState<number|null>(null);
+  const cancelDrag = useCallback(()=>{
+    const active=drag.current;
+    if(!active)return;
+    drag.current=null;
+    setPower(active.previous);
+    setPull(null);
+  },[]);
+  useEffect(()=>{
+    function secondary(e:globalThis.PointerEvent){
+      if(drag.current && e.pointerId!==drag.current.id)cancelDrag();
+    }
+    window.addEventListener("pointerdown",secondary,true);
+    window.addEventListener("blur",cancelDrag);
+    window.addEventListener("orientationchange",cancelDrag);
+    screen.orientation?.addEventListener("change",cancelDrag);
+    return ()=>{
+      window.removeEventListener("pointerdown",secondary,true);
+      window.removeEventListener("blur",cancelDrag);
+      window.removeEventListener("orientationchange",cancelDrag);
+      screen.orientation?.removeEventListener("change",cancelDrag);
+    };
+  },[cancelDrag]);
+  const [scale,setScale]=useState(1);
+  useEffect(()=>{
+    const observer=new ResizeObserver(([box])=>{
+      setScale(box.contentRect.width/(TABLE_W+76));
+      cancelDrag();
+    });
+    if(table.current)observer.observe(table.current);
+    return ()=>observer.disconnect();
+  },[cancelDrag]);
+  const handleDistance=Math.min(154,Math.max(98,38/scale));
+  function direction(e:Pointer) {
+    const matrix=table.current?.getScreenCTM();
+    if(!matrix||!white)return angle;
     const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());
-    if(Math.hypot(p.x-white.x,p.y-white.y)>RADIUS*.65) setAngle(Math.atan2(p.y-white.y,p.x-white.x));
+    const dx=p.x-white.x, dy=p.y-white.y;
+    const behind=-dx*Math.cos(angle)-dy*Math.sin(angle);
+    const offset=Math.abs(dx*Math.sin(angle)-dy*Math.cos(angle));
+    // Keep the handle steady when crossing the white to grab the shaft.
+    if(Math.hypot(dx,dy)<14 || (e.pointerType==="mouse" && behind>0 && behind<255 && offset<19))return angle;
+    return Math.atan2(dy,dx);
   }
+  function begin(e:Pointer,rail=false) {
+    if(!e.isPrimary){cancelDrag();return;}
+    if(!canAim||running.current||drag.current||e.button!==0)return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const handle=(e.target as Element).closest(".pool-grip");
+    const locked=rail||handle?angle:direction(e);
+    const kind=rail?"rail":handle||e.pointerType==="mouse"?"table":"aim";
+    const width=e.currentTarget.getBoundingClientRect().width;
+    drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,angle:locked,previous:power,
+      kind,span:rail?Math.min(260,width*.64):clamp(width*.19,48,180)};
+    setAngle(locked);
+    if(kind!=="aim")setPull(0);
+  }
+  function track(e:Pointer,release=false) {
+    const d=drag.current;
+    if(!d){
+      if(!release&&canAim&&e.pointerType==="mouse"&&!e.buttons&&e.currentTarget===table.current)
+        setAngle(direction(e));
+      return;
+    }
+    if(e.pointerId!==d.id)return;
+    if(!e.currentTarget.hasPointerCapture(e.pointerId)){cancelDrag();return;}
+    if(d.kind==="aim")setAngle(direction(e));
+    else {
+      const dx=d.x-e.clientX, dy=d.y-e.clientY;
+      const distance=d.kind==="rail"?dx:dx*Math.cos(d.angle)+dy*Math.sin(d.angle);
+      const strength=distance<8?0:clamp(.12+.88*(distance-8)/(d.span-8),.12,1);
+      setPull(strength);
+      setPower(strength||d.previous);
+      if(release&&strength&&canAim)void execute("shot",{
+        angle:Math.atan2(Math.sin(d.angle),Math.cos(d.angle)),power:strength
+      },true);
+    }
+    if(release){drag.current=null;setPull(null);}
+  }
+  function abort(e:Pointer){if(drag.current?.id===e.pointerId)cancelDrag();}
+  const gestures={
+    onPointerMove:(e:Pointer)=>track(e),onPointerUp:(e:Pointer)=>track(e,true),
+    onPointerCancel:abort,onLostPointerCapture:abort,
+  };
   function shoot() {
-    if(canPlay) void execute("shot",{angle:Math.atan2(Math.sin(angle),Math.cos(angle)),power});
+    if(canPlay&&!drag.current) void execute("shot",{angle:Math.atan2(Math.sin(angle),Math.cos(angle)),power});
   }
   function keys(e:KeyboardEvent<SVGSVGElement>) {
+    if(drag.current){e.preventDefault();return;}
     if(!canAim)return;
     const step=e.shiftKey?.006:.034;
     if(e.key==="ArrowLeft" || e.key==="ArrowRight"){e.preventDefault();setAngle(a=>a+(e.key==="ArrowLeft"?-step:step));}
@@ -299,7 +404,7 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
           </div>
         </div>
         <div className="pool-tablebox">
-          <svg ref={table} className="pool-table" viewBox={`-38 -38 ${TABLE_W+76} ${TABLE_H+76}`} tabIndex={0} role="application" aria-label="Mesa de sinuca. Use as setas esquerda e direita para mirar, cima e baixo para força, e Espaço para tacar." onKeyDown={keys} onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);point(e);}} onPointerMove={e=>{if(e.pointerType==="mouse"||e.buttons>0)point(e);}}>
+          <svg ref={table} className="pool-table" viewBox={`-38 -38 ${TABLE_W+76} ${TABLE_H+76}`} tabIndex={0} role="application" aria-label="Mesa de sinuca. Use as setas esquerda e direita para mirar, cima e baixo para força, e Espaço para tacar." onKeyDown={keys} onPointerDown={e=>begin(e)} {...gestures}>
             <defs>
               <linearGradient id={id("wood")} x1="0%" y1="0%" x2="95%" y2="100%"><stop stopColor="#51372c"/><stop offset=".31" stopColor="#2b1c1a"/><stop offset=".62" stopColor="#483129"/><stop offset="1" stopColor="#1d1314"/></linearGradient>
               <radialGradient id={id("cloth")} cx=".44" cy=".32" r=".86"><stop stopColor="#228377"/><stop offset=".65" stopColor="#155e54"/><stop offset="1" stopColor="#0a463d"/></radialGradient>
@@ -320,24 +425,36 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
             <circle cx={TABLE_W*.25} cy={TABLE_H*.5} r="2.2" fill="#c1d5ab" opacity=".6"/><circle cx={TABLE_W*.75} cy={TABLE_H*.5} r="2.2" fill="#c1d5ab" opacity=".6"/>
             {POCKETS.map(({x,y},n)=><g key={n}><circle cx={x} cy={y} r={RADIUS*2.02} fill="#1d1718" stroke="#ab8550" strokeWidth={1.2}/><circle cx={x} cy={y} r={RADIUS*1.58} fill="#030a08"/><path d={`M ${x-RADIUS} ${y+RADIUS*.7} q ${RADIUS} ${RADIUS*.5} ${RADIUS*2} 0`} stroke="#293e33" opacity=".6" fill="none"/></g>)}
             <g clipPath={`url(#${id("tableClip")})`}>
-              {white&&guide&&canAim&&<g><line x1={white.x} y1={white.y} x2={guide.x} y2={guide.y} stroke="#fff9dc" opacity=".78" strokeWidth={1.75} strokeDasharray="5 7"/><circle cx={guide.x} cy={guide.y} r={RADIUS} stroke="#fff5cf" fill="#f5ffcf" fillOpacity=".06" strokeOpacity=".8" strokeDasharray="3 4" strokeWidth={1.4}/></g>}
-              {cueVisible&&<g transform={`translate(${white.x} ${white.y}) rotate(${aim*180/Math.PI})`}><g className={pose?pose.side==="bot"?"pool-cue-strike pool-cue-bot":"pool-cue-strike":undefined} style={{translate:pose?undefined:`${-power*10}px 0`}}><path d={`M -184 -4 L ${-RADIUS-5} -1.4 L ${-RADIUS-5} 1.4 L -184 4Z`} fill={`url(#${id("cue")})`} stroke="#302015" strokeWidth=".8"/></g></g>}
+              {white&&guide&&canAim&&<g><line x1={white.x} y1={white.y} x2={guide.x} y2={guide.y} stroke="#fff9dc" opacity=".78" vectorEffect="non-scaling-stroke" strokeWidth={1.65} strokeDasharray="5 5"/><circle cx={guide.x} cy={guide.y} r={RADIUS} stroke="#fff5cf" fill="#f5ffcf" fillOpacity=".06" strokeOpacity=".8" vectorEffect="non-scaling-stroke" strokeWidth={1.6}/></g>}
+              {cueVisible&&<g transform={`translate(${white.x} ${white.y}) rotate(${aim*180/Math.PI})`}><g transform={`translate(${-(pose?.offset??(8+48*(pull??0)))} 0)`}><path d={`M -184 -4 L ${-RADIUS} -1.4 L ${-RADIUS} 1.4 L -184 4Z`} fill={`url(#${id("cue")})`} stroke="#302015" strokeWidth=".8"/></g>
+                {canAim&&<g className="pool-grip" transform={`translate(${-handleDistance-48*(pull??0)} 0) scale(${1/scale})`}>
+                  <circle r="23" fill="transparent"/>
+                  <circle r="11" fill="#112822" stroke="#ffd592" strokeWidth="1.6"/>
+                  <path d="M 0 -4 L -4 0 L 0 4 M 5 -4 L 1 0 L 5 4" fill="none" stroke="#ffd592" strokeWidth="2"/>
+                </g>}
+              </g>}
               {balls.map(ball=><BallMark key={ball.id} ball={ball} ballGlow={id("light")}/>)}
-              {effects.map(fx=><g key={fx.serial} transform={`translate(${fx.x} ${fx.y})`}><circle className="pool-pocket-ring" r={RADIUS*2} stroke={fx.id===0?"#eae4d1":"#f8cb73"} strokeWidth={3} fill="none"/><circle className="pool-pocket-flare" r={RADIUS*2} fill="#ffdc89"/></g>)}
+              {effects.map(fx=><g key={fx.serial} transform={`translate(${fx.x} ${fx.y})`}><g className="pool-drop" style={{"--dx":`${fx.ball.x-fx.x}px`,"--dy":`${fx.ball.y-fx.y}px`} as React.CSSProperties}><BallMark ball={{id:fx.id,x:0,y:0}} ballGlow={id("light")}/></g><circle className="pool-pocket-ring" r={RADIUS*2} stroke={fx.id===0?"#eae4d1":"#f8cb73"} strokeWidth={3} fill="none"/><circle className="pool-pocket-flare" r={RADIUS*2} fill="#ffdc89"/></g>)}
             </g>
           </svg>
           {mode==="challenge"&&!server&&<div className="pool-lid"><strong>Mesa de desafio</strong><span>Abra a partida para quebrar o triângulo.</span></div>}
           {result&&<div className={`pool-lid pool-result ${won==="player"?"pool-winner":""}`}><Medal size={24}/><strong>{result}</strong>{mode==="challenge"&&server&&<span>{server.payout?amount(server.payout)+" devolvidos à carteira":"Sem prêmio nesta partida."}</span>}</div>}
         </div>
+        {game&&!won&&<div className="pool-rail" aria-disabled={!canAim} onPointerDown={e=>begin(e,true)} {...gestures}>
+          <i style={{width:`${(pull??power)*100}%`}}/>
+          <span>{!canAim?"Tacada em jogo…":pull===null?"← Puxe o taco e solte":pull?"Solte para tacar":"← Puxe para a esquerda"}</span>
+          <b>{Math.round((pull??power)*100)}%</b>
+          <em style={{right:`${4+(pull??0)*64}%`}}/>
+        </div>}
         <p className="pool-live" aria-live="polite"><span>{status}</span>{game?.message&&<> <i/> {game.message}</>}</p>
         <div className="pool-controls">
           <div className="pool-fine" aria-label="Ajustar mira">
-            <button type="button" disabled={!canAim} aria-label="Mirar para a esquerda" onClick={()=>setAngle(a=>a-.022)}>‹</button>
+            <button type="button" disabled={!canAim||pull!==null} aria-label="Mirar para a esquerda" onClick={()=>setAngle(a=>a-.022)}>‹</button>
             <span>MIRA FINA</span>
-            <button type="button" disabled={!canAim} aria-label="Mirar para a direita" onClick={()=>setAngle(a=>a+.022)}>›</button>
+            <button type="button" disabled={!canAim||pull!==null} aria-label="Mirar para a direita" onClick={()=>setAngle(a=>a+.022)}>›</button>
           </div>
-          <label className="pool-power"><span>FORÇA <strong>{Math.round(power*100)}%</strong></span><input type="range" min={12} max={100} step={1} value={Math.round(power*100)} onChange={e=>setPower(Number(e.target.value)/100)} disabled={!canAim}/></label>
-          <button type="button" className="pool-primary" disabled={!canAim} onClick={shoot}><Crosshair size={18}/> Tacar</button>
+          <label className="pool-power"><span>FORÇA <strong>{Math.round(power*100)}%</strong></span><input type="range" min={12} max={100} step={1} value={Math.round(power*100)} onChange={e=>setPower(Number(e.target.value)/100)} disabled={!canAim||pull!==null}/></label>
+          <button type="button" className="pool-primary" disabled={!canAim||pull!==null} onClick={shoot}><Crosshair size={18}/> Tacar</button>
         </div>
       </section>
       <aside className="pool-side">
@@ -348,15 +465,25 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
         </div>
         {mode==="challenge"?<div className="pool-box pool-stakes">
           <p className="pool-eyebrow">DÓLARES FICTÍCIOS DO RPG</p>
-          <dl><div><dt>Saldo</dt><dd>{typeof balance==="number"?amount(balance):"—"}</dd></div><div><dt>Entrada</dt><dd>{amount(ENTRY)}</dd></div><div><dt>Retorno total se vencer</dt><dd>{amount(PRIZE)}</dd></div></dl>
-          {(!server||server.match.winner)?<button type="button" className="pool-primary" disabled={!ready||busy||(balance??0)<ENTRY} onClick={()=>void execute("start")}><Medal size={17}/> {busy?"Preparando…":"Abrir desafio"}</button>:showRetire?<div className="pool-confirm"><p>Encerrar perde a entrada fictícia.</p><button type="button" className="pool-secondary" disabled={busy} onClick={()=>void execute("retire")}>Confirmar saída</button><button type="button" className="pool-textbtn" onClick={()=>setShowRetire(false)}>Continuar jogando</button></div>:<button type="button" className="pool-secondary" disabled={busy} onClick={()=>setShowRetire(true)}>Abandonar partida</button>}
-          <p>Empate devolve a entrada. Sem valor monetário.</p>
+          {editing && <label className="pool-entry">Entrada fictícia (US$)
+            <input inputMode="numeric" value={digits} disabled={!ready||busy} aria-invalid={!affordable}
+              onChange={e=>setDigits(e.target.value)}/>
+            <small>{amount(minStake)} a {amount(maxStake)} · inteiros</small>
+            {ready&&!affordable&&<small role="alert">{valid?"Saldo fictício insuficiente.":"Confira o valor da entrada."}</small>}
+          </label>}
+          <dl>
+            <div><dt>Saldo</dt><dd>{typeof balance==="number"?amount(balance):"—"}</dd></div>
+            {!editing&&<div><dt>Entrada fixa</dt><dd>{amount(entry)}</dd></div>}
+            <div><dt>Retorno total (3×)</dt><dd aria-live="polite">{valid?amount(poolPayout("player",entry)):"—"}</dd></div>
+          </dl>
+          {(!server||server.match.winner)?<button type="button" className="pool-primary" disabled={!ready||busy||!affordable} onClick={()=>void execute("start")}><Medal size={17}/> {busy?"Preparando…":"Abrir desafio"}</button>:showRetire?<div className="pool-confirm"><p>Encerrar perde a entrada fictícia.</p><button type="button" className="pool-secondary" disabled={busy} onClick={()=>void execute("retire")}>Confirmar saída</button><button type="button" className="pool-textbtn" onClick={()=>setShowRetire(false)}>Continuar jogando</button></div>:<button type="button" className="pool-secondary" disabled={busy} onClick={()=>setShowRetire(true)}>Abandonar partida</button>}
+          <p>Empate devolve a entrada. Sem dinheiro real ou saque.</p>
         </div>:<div className="pool-box"><p className="pool-eyebrow">SEM CUSTO</p><h2>Modo treino</h2><p>Jogue quantas vezes quiser, sem mexer na carteira.</p><button type="button" className="pool-secondary" disabled={busy} onClick={()=>void execute("start")}><RotateCcw size={16}/> {won?"Jogar de novo":"Reiniciar treino"}</button></div>}
         {error&&<div className="pool-box pool-error" role="alert"><p>{error}</p><button type="button" className="pool-secondary" onClick={()=>{
           if(mode==="challenge")void load();
           else setError("");
         }}>Recarregar mesa</button></div>}
-        <details className="pool-box pool-help"><summary><CircleHelp size={16}/> Como jogar</summary><p>Você joga com as lisas; o Tigre joga com as listradas. Limpe seu grupo antes da 8. Vence quem encaçapar a 8 legalmente; cedo demais dá a vitória ao adversário.</p><p>Toque ou mova a mira na mesa, ajuste a força e toque em Tacar. No teclado, use as setas e Espaço.</p></details>
+        <details className="pool-box pool-help"><summary><CircleHelp size={16}/> Como jogar</summary><p>Você joga com as lisas; o Tigre joga com as listradas. Limpe seu grupo antes da 8. Vence quem encaçapar a 8 legalmente; cedo demais dá a vitória ao adversário.</p><p>Mire com o mouse e arraste para trás na mesa. No celular, deslize para mirar e puxe a alça dourada para trás ou a barra para a esquerda. Solte para tacar ou volte ao início para cancelar. Também pode ajustar a força e usar Tacar. No teclado, use as setas e Espaço.</p></details>
       </aside>
     </div>
   </main>;
