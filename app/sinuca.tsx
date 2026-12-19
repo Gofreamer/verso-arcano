@@ -4,15 +4,26 @@ import type { KeyboardEvent, PointerEvent } from "react";
 import { AudioLines, CircleHelp, Crosshair, Medal, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import { aimGuide, chooseBotShot, newMatch, playShot, POCKETS, RADIUS, TABLE_H, TABLE_W } from "./sinuca-engine";
 import type { Ball, Match, Replay, Shot } from "./sinuca-engine";
-import { LEGACY_ENTRY, minStake, maxStake, poolPayout } from "./sinuca-stakes";
+import { LEGACY_ENTRY, minStake } from "./sinuca-stakes";
+import { DEFAULT_POOL_DIFFICULTY, POOL_DIFFICULTIES, POOL_DIFFICULTY_IDS, poolStakeCeiling, type PoolDifficulty } from "./api/sinuca/difficulty";
 import "./sinuca.css";
 
-type ServerGame = { entry?: number; id: string; revision: number; match: Match; payout: number };
+type ServerGame = { entry?: number; difficulty?: PoolDifficulty; id: string; revision: number; match: Match; payout: number };
 type Reply = { game: ServerGame | null; balance: number; replay?: Replay; error?: string };
 type Effect = { ball:Ball; x: number; y: number; id: number; serial: number };
 class PoolConflict extends Error {}
 const COLORS = ["#f9f1d9","#ecc33a","#4871d1","#cf463b","#984cad","#f48b30","#309261","#822a37","#141823","#ecc33a","#4871d1","#cf463b","#984cad","#f48b30","#309261","#822a37"];
 const amount = (value: number) => "US$ " + value.toLocaleString("pt-BR");
+const TIER_HINTS = {
+  noobinho: "Mais margem de erro",
+  especialista: "Mesa padrão",
+  infernal: "Exige precisão",
+} satisfies Record<PoolDifficulty,string>;
+const TIER_PITCH = {
+  noobinho: "Um duelo equilibrado para pegar o ritmo. O Tigre ainda aproveita chances claras.",
+  especialista: "O Tigre procura a melhor caçapa antes de jogar. A mesma física vale para os dois lados.",
+  infernal: "O Tigre combina ataques e procura saídas difíceis. Até uma sobra pode custar a partida.",
+} satisfies Record<PoolDifficulty,string>;
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
 const remaining = (game: Match, stripe: boolean) => game.balls.filter(({id}) => stripe ? id >= 9 : id > 0 && id < 8);
 function shotAngle(game: Match) {
@@ -54,10 +65,22 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
   const [practice,setPractice] = useState<Match>(()=>newMatch(72));
   const [server,setServer] = useState<ServerGame|null>(null);
   const [digits,setDigits] = useState(String(minStake));
+  const [practiceDifficulty,setPracticeDifficulty] = useState<PoolDifficulty>(DEFAULT_POOL_DIFFICULTY);
+  const [challengeDifficulty,setChallengeDifficulty] = useState<PoolDifficulty>(DEFAULT_POOL_DIFFICULTY);
   const editing = !server || !!server.match.winner;
+  const activeDifficulty = server?.difficulty ?? DEFAULT_POOL_DIFFICULTY;
+  const difficulty = mode==="practice" ? practiceDifficulty : editing ? challengeDifficulty : activeDifficulty;
+  const tier = POOL_DIFFICULTIES[difficulty];
+  const boardTier = POOL_DIFFICULTIES[mode==="challenge" && server ? activeDifficulty : difficulty];
   const entry = editing ? (/^\d+$/.test(digits)?Number(digits):NaN) : server.entry ?? LEGACY_ENTRY;
-  const valid = Number.isInteger(entry) && entry >= minStake && entry <= maxStake;
-  const affordable = valid && entry <= (balance ?? 0);
+  const valid = Number.isSafeInteger(entry) && entry >= minStake && (tier.maxStake===null || entry<=tier.maxStake);
+  const ceiling = poolStakeCeiling(difficulty,balance ?? 0);
+  const affordable = valid && entry<=ceiling;
+  const preview = !editing || affordable ? amount(entry * tier.multiplier) : "—";
+  const entryError = !Number.isSafeInteger(entry) || entry<minStake ? `Informe um valor inteiro de pelo menos ${amount(minStake)}.` :
+    tier.maxStake!==null && entry>tier.maxStake ? `O limite do ${tier.label} é ${amount(tier.maxStake)}.` :
+    entry>(balance ?? 0) ? "Saldo fictício insuficiente." :
+    !affordable ? "O valor supera o máximo seguro disponível para esta partida." : "";
   const [ready,setReady] = useState(false);
   const [angle,setAngle] = useState(()=>shotAngle(practice));
   const [power,setPower] = useState(.95);
@@ -231,7 +254,7 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
     if(running.current || (action!=="start" && !game)) return;
     if(action==="shot" && (!shot || game?.turn!=="player" || game.winner)) return;
     if(action==="bot" && (game?.turn!=="bot" || game.winner)) return;
-    if(mode==="challenge" && action!=="start" && !server) return;
+    if(mode==="challenge" && (action==="start" ? !editing || !ready || !affordable : !server)) return;
     if(drag.current && action!=="shot")cancelDrag();
     running.current=true;
     if(pulled&&shot)setPose({shot,side:"player",offset:8+48*shot.power});
@@ -240,7 +263,7 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
       let result: Match|undefined, replay: Replay|undefined, data: Reply|undefined;
       if(mode==="challenge"){
         if (action==="start") pendingStart.current ??= crypto.randomUUID();
-        data=await request(action==="start" ? {action,id:pendingStart.current,entry,previous:server?.id ?? null} :
+        data=await request(action==="start" ? {action,id:pendingStart.current,entry,difficulty:challengeDifficulty,previous:server?.id ?? null} :
           {action,id:server?.id,revision:server?.revision,...(shot ? {angle:shot.angle,power:shot.power} : {})});
         if (action==="start") pendingStart.current=null;
         if(!live.current)return;
@@ -254,7 +277,7 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
           await new Promise<void>(resolve=>window.setTimeout(resolve,40));
         }
         if(!live.current)return;
-        ({match:result,replay}=playShot(game,shot ?? chooseBotShot(game),true));
+        ({match:result,replay}=playShot(game,shot ?? chooseBotShot(game,practiceDifficulty),true));
       }
       if(replay && result && game) await animate(replay,game.balls,result,pulled);
       if(!live.current)return;
@@ -272,7 +295,7 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
       running.current=false;
       if(live.current){setVisible(null);setPose(null);setBusy(false);}
     }
-  },[animate,game,load,mode,server,entry]);
+  },[animate,game,load,mode,server,entry,editing,ready,affordable,challengeDifficulty,practiceDifficulty]);
   useEffect(()=>{
     if(!game || game.winner || game.turn!=="bot" || busy || error || (mode==="challenge"&&!ready)) return;
     const timer=window.setTimeout(()=>void execute("bot"),260);
@@ -285,6 +308,21 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
     if(next==="challenge") { setReady(false);void load(); }
     const nextGame=next==="practice"?practice:server?.match;
     if(nextGame) setAngle(shotAngle(nextGame));
+  }
+  function selectDifficulty(next: PoolDifficulty) {
+    if(next===difficulty || running.current) return;
+    if(mode==="challenge"){
+      if(!editing) return;
+      setChallengeDifficulty(next);
+      return;
+    }
+    cancelDrag();
+    const nextGame=newMatch();
+    setPracticeDifficulty(next);
+    setPractice(nextGame);
+    setAngle(shotAngle(nextGame));
+    setPower(.95);
+    setPose(null);setVisible(null);setEffects([]);setError("");
   }
   type Pointer = PointerEvent<SVGSVGElement | HTMLDivElement>;
   const drag = useRef<{
@@ -398,6 +436,20 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
       <button type="button" disabled={busy} aria-pressed={mode==="practice"} onClick={()=>setModeTo("practice")}><Crosshair size={17}/> Treino grátis</button>
       <button type="button" disabled={busy} aria-pressed={mode==="challenge"} onClick={()=>setModeTo("challenge")}><Medal size={17}/> Desafiar o bot</button>
     </nav>
+    <div className="pool-tier-settings">
+      <div className="pool-tier-heading"><strong>Dificuldade</strong><span>{mode==="practice" ? "Trocar reinicia o treino." : editing ? "Defina antes de abrir a mesa." : "Fixa nesta partida."}</span></div>
+      <div className="pool-tiers" role="group" aria-label="Dificuldade do adversário">
+        {POOL_DIFFICULTY_IDS.map(value=>{
+          const choice=POOL_DIFFICULTIES[value];
+          return <button key={value} type="button" className={`pool-tier pool-tier-${value}`} aria-pressed={value===difficulty}
+            disabled={busy||(mode==="challenge"&&!editing)} onClick={()=>selectDifficulty(value)}>
+            <span className="pool-tier-name">{choice.label}</span>
+            <small>{mode==="practice" ? TIER_HINTS[value] :
+              choice.maxStake===null ? "Até seu saldo" : `Até ${choice.maxStake.toLocaleString("pt-BR")}`}</small>
+          </button>;
+        })}
+      </div>
+    </div>
     <div className="pool-layout">
       <section className="pool-arena" aria-label="Mesa e controles da sinuca">
         <div className="pool-scoreboard">
@@ -407,7 +459,7 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
           </div>
           <div className="pool-center-score"><strong>8</strong><span>BOLA DECISIVA</span></div>
           <div className={game?.turn==="bot"&&!won?"pool-contender pool-bot active":"pool-contender pool-bot"}>
-            <span className="pool-side-label">ESPECIALISTA</span><strong>Tigre de Giz</strong>
+            <span className="pool-side-label">{boardTier.label}</span><strong>Tigre de Giz</strong>
             <div className="pool-score-balls" aria-label="Bolas restantes do bot">{[9,10,11,12,13,14,15].map(n=><i key={n} className={`stripe ${!game||game.balls.some(b=>b.id===n)?"":"potted"}`} style={{backgroundImage:`linear-gradient(#fff8dd 24%,${COLORS[n]} 24%,${COLORS[n]} 76%,#fff8dd 76%)`}}/>)}</div>
           </div>
         </div>
@@ -472,24 +524,26 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
       <aside className="pool-side">
         <div className="pool-box">
           <p className="pool-eyebrow">FRENTE A FRENTE</p><h2>Tigre de Giz</h2>
-          <p>Ele procura a melhor caçapa antes de jogar. A mesma física vale para os dois lados.</p>
-          <div className="pool-level" aria-label="Dificuldade especialista"><AudioLines size={17}/> Especialista</div>
+          <p>{TIER_PITCH[difficulty]}</p>
+          <div className={`pool-level pool-level-${difficulty}`} aria-label={`Dificuldade ${tier.label}`}><AudioLines size={17}/> {tier.label}</div>
         </div>
         {mode==="challenge"?<div className="pool-box pool-stakes">
           <p className="pool-eyebrow">DÓLARES FICTÍCIOS DO RPG</p>
           {editing && <label className="pool-entry">Entrada fictícia (US$)
-            <input inputMode="numeric" value={digits} disabled={!ready||busy} aria-invalid={!affordable}
-              onChange={e=>setDigits(e.target.value)}/>
-            <small>{amount(minStake)} a {amount(maxStake)} · inteiros</small>
-            {ready&&!affordable&&<small role="alert">{valid?"Saldo fictício insuficiente.":"Confira o valor da entrada."}</small>}
+            <input inputMode="numeric" value={digits} disabled={!ready||busy} aria-invalid={ready&&!affordable}
+              aria-describedby={id("entry-help")} onChange={e=>setDigits(e.target.value)} />
+            <small id={id("entry-help")}>{tier.maxStake===null ?
+              `Mínimo ${amount(minStake)} · limitado ao saldo disponível` :
+              `${amount(minStake)} a ${amount(tier.maxStake)} · inteiros`}</small>
+            {ready&&entryError&&<small className="pool-entry-error" role="status">{entryError}</small>}
           </label>}
           <dl>
             <div><dt>Saldo</dt><dd>{typeof balance==="number"?amount(balance):"—"}</dd></div>
             {!editing&&<div><dt>Entrada fixa</dt><dd>{amount(entry)}</dd></div>}
-            <div><dt>Retorno total (3×)</dt><dd aria-live="polite">{valid?amount(poolPayout("player",entry)):"—"}</dd></div>
+            <div><dt>Retorno total ({tier.multiplier}×)</dt><dd aria-live="polite">{preview}</dd></div>
           </dl>
           {(!server||server.match.winner)?<button type="button" className="pool-primary" disabled={!ready||busy||!affordable} onClick={()=>void execute("start")}><Medal size={17}/> {busy?"Preparando…":"Abrir desafio"}</button>:showRetire?<div className="pool-confirm"><p>Encerrar perde a entrada fictícia.</p><button type="button" className="pool-secondary" disabled={busy} onClick={()=>void execute("retire")}>Confirmar saída</button><button type="button" className="pool-textbtn" onClick={()=>setShowRetire(false)}>Continuar jogando</button></div>:<button type="button" className="pool-secondary" disabled={busy} onClick={()=>setShowRetire(true)}>Abandonar partida</button>}
-          <p>Empate devolve a entrada. Sem dinheiro real ou saque.</p>
+          <p>O retorno inclui a entrada. Empate devolve a entrada. Sem dinheiro real ou saque.</p>
         </div>:<div className="pool-box"><p className="pool-eyebrow">SEM CUSTO</p><h2>Modo treino</h2><p>Jogue quantas vezes quiser, sem mexer na carteira.</p><button type="button" className="pool-secondary" disabled={busy} onClick={()=>void execute("start")}><RotateCcw size={16}/> {won?"Jogar de novo":"Reiniciar treino"}</button></div>}
         {error&&<div className="pool-box pool-error" role="alert"><p>{error}</p><button type="button" className="pool-secondary" onClick={()=>{
           if(mode==="challenge")void load();

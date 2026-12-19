@@ -3,17 +3,21 @@ import { z } from "zod";
 import { player } from "../conta/auth";
 import { commitStates, readState } from "../cassino/firestore";
 import { newMatch, playShot, chooseBotShot, type Match, type Replay } from "../../sinuca-engine";
-import { LEGACY_ENTRY, minStake, maxStake, poolPayout } from "../../sinuca-stakes";
+import { LEGACY_ENTRY, minStake, poolPayout } from "../../sinuca-stakes";
 import type { Wallet } from "../../slot";
+import {
+  DEFAULT_POOL_DIFFICULTY, POOL_DIFFICULTIES, POOL_DIFFICULTY_IDS,
+  poolStakeCeiling, validPoolWalletBalance, type PoolDifficulty,
+} from "./difficulty";
 
 export const dynamic = "force-dynamic";
 
-type StoredGame = { id: string; entry?: number; revision: number; match: Match; payout: number };
+type StoredGame = { id: string; entry?: number; difficulty?: PoolDifficulty; revision: number; match: Match; payout: number };
 const id = z.uuid();
 const revision = z.number().int().min(0).max(100);
 const key = { id, revision };
 const command = z.discriminatedUnion("action", [
-  z.strictObject({action: z.literal("start"), id, previous: id.nullable().default(null), entry: z.number().int().min(minStake).max(maxStake)}),
+  z.strictObject({action: z.literal("start"), id, previous: id.nullable().default(null), entry: z.number().int().min(minStake), difficulty: z.enum(POOL_DIFFICULTY_IDS).default(DEFAULT_POOL_DIFFICULTY)}),
   z.strictObject({action: z.literal("shot"), ...key, angle: z.number().finite().min(-Math.PI * 4).max(Math.PI * 4), power: z.number().finite().min(.12).max(1)}),
   z.strictObject({action: z.literal("bot"), ...key}),
   z.strictObject({action: z.literal("retire"), ...key})
@@ -22,10 +26,8 @@ const walletPath = (uid: string) => "casino_wallets/user_" + uid;
 const gamePath = (uid: string) => "casino_pool/user_" + uid;
 const json = (data: object, status = 200) => NextResponse.json(data, { status, headers: { "Cache-Control": "no-store" } });
 const fail = (error: string, status = 400) => json({error}, status);
-// O blackjack 3:2 pode deixar meia ficha fictícia na carteira compartilhada.
-const validWalletBalance = (n: number) => n >= 0 && Number.isSafeInteger(n * 2);
 const conflict = () => fail("A mesa ou a carteira mudou em outra aba. Recarregue para continuar.",409);
-const respond = (game: StoredGame | null, balance: number, replay?: Replay) => json({game, balance, replay});
+const respond = (game: StoredGame | null, balance: number, replay?: Replay) => json({game: game && {...game, difficulty: game.difficulty ?? DEFAULT_POOL_DIFFICULTY}, balance, replay});
 
 export async function GET() {
   try {
@@ -65,16 +67,21 @@ export async function POST(req: NextRequest) {
       if (row && (row.value.match.winner === null || row.value.id === c.id)) return respond(row.value, balance);
       // A delayed retry must never replace a more recent finished game.
       if ((row?.value.id ?? null) !== c.previous) return conflict();
-      if (!wallet || !validWalletBalance(balance) || balance < c.entry) return fail("Saldo fictício insuficiente para o desafio.");
+      const mode = POOL_DIFFICULTIES[c.difficulty];
+      if (mode.maxStake !== null && c.entry > mode.maxStake) {
+        return fail(`Limite do modo ${mode.label}: ${mode.maxStake.toLocaleString("pt-BR")} fichas.`);
+      }
+      if (!wallet || !validPoolWalletBalance(balance) || balance < c.entry) return fail("Saldo fictício insuficiente para o desafio.");
+      if (c.entry > poolStakeCeiling(c.difficulty, balance)) return fail("Valor acima da capacidade da carteira fictícia.");
       const seed = crypto.getRandomValues(new Uint32Array(1))[0];
-      const game: StoredGame = {id: c.id, entry: c.entry, revision: 0, match: newMatch(seed), payout: 0};
+      const game: StoredGame = {id: c.id, entry: c.entry, difficulty: c.difficulty, revision: 0, match: newMatch(seed), payout: 0};
       const charged = {...wallet.value, balance: balance - c.entry, revision: wallet.value.revision + 1};
       const ok = await commitStates([{path, value: game, updateTime: row?.updateTime},
         {path: wallet.path, value: charged, updateTime: wallet.updateTime}]);
       return ok ? respond(game, charged.balance) : conflict();
     }
     if (!row || row.value.id !== c.id || row.value.revision !== c.revision) return conflict();
-    const current = {...row.value, entry: row.value.entry ?? LEGACY_ENTRY};
+    const current = {...row.value, entry: row.value.entry ?? LEGACY_ENTRY, difficulty: row.value.difficulty ?? DEFAULT_POOL_DIFFICULTY};
     if (current.match.winner !== null) return respond(current, balance);
     if (c.action === "retire") {
       const game: StoredGame = { ...current, revision: current.revision + 1,
@@ -82,12 +89,12 @@ export async function POST(req: NextRequest) {
       return await commitStates([{path,value:game,updateTime:row.updateTime}]) ? respond(game, balance) : conflict();
     }
     if ((c.action === "shot" ? "player" : "bot") !== current.match.turn) return fail("Ainda não é a vez desse jogador.",409);
-    const shot = c.action === "shot" ? {angle:c.angle,power:c.power} : chooseBotShot(current.match);
+    const shot = c.action === "shot" ? {angle:c.angle,power:c.power} : chooseBotShot(current.match, current.difficulty);
     const {match,replay} = playShot(current.match,shot,true);
-    const game: StoredGame = { ...current, revision: current.revision + 1, match, payout: poolPayout(match.winner, current.entry) };
+    const game: StoredGame = { ...current, revision: current.revision + 1, match, payout: poolPayout(match.winner, current.entry, current.difficulty) };
     const writes: Parameters<typeof commitStates>[0] = [{path,value:game,updateTime:row.updateTime}];
     if (game.payout) {
-      if (!wallet || !validWalletBalance(balance + game.payout)) return fail("Carteira indisponível. Tente novamente.",503);
+      if (!wallet || !validPoolWalletBalance(balance + game.payout)) return fail("Carteira indisponível. Tente novamente.",503);
       writes.push({path:wallet.path,value:{...wallet.value,balance:balance+game.payout,revision:wallet.value.revision+1},updateTime:wallet.updateTime});
     }
     return await commitStates(writes) ? respond(game,balance+game.payout,replay) : conflict();
