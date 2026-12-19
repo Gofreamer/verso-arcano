@@ -11,21 +11,22 @@ export type Shot = { angle: number; power: number };
 export type Side = "player" | "bot";
 export type Match = { balls: Ball[]; turn: Side; winner: Side | "draw" | null; shots: number; message: string };
 export type Frame = Ball[];
-export type Replay = { side: Side; shot: Shot; frames: Frame[]; potted: number[] };
+export type Replay = { side: Side; shot: Shot; frames: Frame[]; times: number[]; potted: number[] };
 
 type Point = { x: number; y: number };
 type Motion = Ball & { vx: number; vy: number };
 const D = 2 * RADIUS;
 const D2 = D * D;
-const HALF_TICK = 0.5;
-const STEPS = 625;
-const DRAG = 0.065;
-const ROLL = 0.998;
-const RAIL = 0.84;
-const MAX_SPEED = 19;
-const STOP = 0.12;
+// Distances in table units. Time in seconds, replay timestamps in milliseconds.
+const HZ = 120;
+const DRAG = 205;
+const ROLL = .27;
+const RAIL = .82;
+const MAX_SPEED = 2100;
+const POWER_CURVE = 1.22;
+const STOP = 1;
 const SHOT_LIMIT = 60;
-const FRAME_STEP = 12;
+const FRAME_STEP = 3;
 const other = (side: Side): Side => side === "player" ? "bot" : "player";
 const belongs = (id: number, side: Side) => side === "player" ? id >= 1 && id <= 7 : id >= 9 && id <= 15;
 const label = (side: Side) => side === "player" ? "Você" : "O Mestre";
@@ -85,76 +86,140 @@ function spot(balls: Ball[], id: number, x: number): Ball {
   return { id, x, y };
 }
 
-function nearPocket(x: number, y: number): boolean {
-  if (y > 25 && y < TABLE_H - 25) return false;
-  const dy = Math.min(y, TABLE_H - y);
-  if (x <= 25 || x >= TABLE_W - 25) return Math.min(x, TABLE_W - x) ** 2 + dy * dy <= 25 ** 2;
-  return (x - TABLE_W / 2) ** 2 + dy * dy <= 22 ** 2;
+// The cushion ends in round noses. A ball skimming the side opening
+// can pass across it. Only a centre crossing the shelf falls.
+function cushion(b: Motion, horizontal: boolean) {
+  const normal = horizontal ? b.y : b.x;
+  const length = horizontal ? TABLE_H : TABLE_W;
+  const sign = normal < length/2 ? 1 : -1;
+  const depth = sign === 1 ? normal : length-normal;
+  if (depth >= RADIUS) return false;
+  const along = horizontal ? b.x : b.y;
+  const span = horizontal ? TABLE_W : TABLE_H;
+  const nose = 5;
+  let end = Math.max(29, Math.min(span-29, along));
+  if (horizontal && Math.abs(along-span/2)<24) end = span/2 + (along<span/2 ? -24 : 24);
+  const lateral = along-end;
+  const distance = Math.hypot(lateral,depth+nose);
+  const overlap = RADIUS+nose-distance;
+  if(overlap<=0)return false;
+  const inward = sign*(depth+nose)/distance;
+  const nx = horizontal ? lateral/distance : inward;
+  const ny = horizontal ? inward : lateral/distance;
+  const vn = b.vx*nx+b.vy*ny;
+  b.x+=nx*overlap; b.y+=ny*overlap;
+  if(vn>=0)return false;
+  b.vx-=(1+RAIL)*vn*nx;
+  b.vy-=(1+RAIL)*vn*ny;
+  return true;
+}
+
+function falls(b: Motion) {
+  const y=Math.min(b.y,TABLE_H-b.y);
+  const x=Math.min(b.x,TABLE_W-b.x);
+  return x*x+y*y < 17*17 || (y<5 && Math.abs(b.x-TABLE_W/2)<15);
+}
+
+// Equal masses exchange normal momentum. Reconstruct the contact normal
+// at impact, before penetration, to retain the angle of very thin cuts.
+function collide(a:Motion,b:Motion,dt:number) {
+  const x=b.x-a.x, y=b.y-a.y;
+  const vx=a.vx-b.vx, vy=a.vy-b.vy;
+  const distance2=x*x+y*y;
+  const approach=x*vx+y*vy;
+  const v2=vx*vx+vy*vy;
+  if(distance2>=D2 && (approach>=0 || approach+dt*v2<=0))return false;
+  const discriminant=approach*approach+v2*(D2-distance2);
+  if(distance2>=D2 && discriminant<=0)return false;
+  const back=v2 ? Math.min(dt,Math.max(0,(Math.sqrt(Math.max(0,discriminant))-approach)/v2)) : 0;
+  const cx=x+back*vx, cy=y+back*vy;
+  const length=Math.sqrt(cx*cx+cy*cy);
+  const nx=length?cx/length:1, ny=length?cy/length:0;
+  const closing=vx*nx+vy*ny;
+  const impulse=Math.max(0,closing)*.985;
+  const shift=Math.max(0,D-length)/2 + impulse*back;
+  a.x-=shift*nx; a.y-=shift*ny;
+  b.x+=shift*nx; b.y+=shift*ny;
+  a.vx-=impulse*nx; a.vy-=impulse*ny;
+  b.vx+=impulse*nx; b.vy+=impulse*ny;
+  return impulse>1e-7;
 }
 
 export function playShot(game: Match, shot: Shot, capture = true): { match: Match; replay: Replay } {
-  const replay: Replay = { side: game.turn, shot, frames: [], potted: [] };
+  const replay: Replay = { side: game.turn, shot, frames: [], times: [], potted: [] };
   if (game.winner || !valid(shot)) return { match: game, replay };
-  let balls: Motion[] = game.balls.map(ball => ({ ...ball, vx: 0, vy: 0 }));
+  const balls: Motion[] = game.balls.map(ball => ({ ...ball, vx: 0, vy: 0 }));
   const cue = balls.find(ball => ball.id === 0);
   if (!cue) return { match: game, replay };
-  cue.vx = Math.cos(shot.angle) * MAX_SPEED * shot.power;
-  cue.vy = Math.sin(shot.angle) * MAX_SPEED * shot.power;
+  const speed = MAX_SPEED * shot.power ** POWER_CURVE;
+  cue.vx = Math.cos(shot.angle)*speed;
+  cue.vy = Math.sin(shot.angle)*speed;
   const potted = replay.potted;
   let first: number | undefined;
   let railAfter = false;
-  if (capture) replay.frames.push(frame(balls));
-  for (let step = 0; step < STEPS; step++) {
-    let moving = false;
-    for (let n = balls.length - 1; n >= 0; n--) {
-      const ball = balls[n];
-      if (ball.vx === 0 && ball.vy === 0) continue;
-      moving = true;
-      ball.x += ball.vx * HALF_TICK; ball.y += ball.vy * HALF_TICK;
-      if (nearPocket(ball.x, ball.y)) {
-        potted.push(ball.id);
-        balls.splice(n, 1);
-        continue;
-      }
-      if (ball.x < RADIUS || ball.x > TABLE_W - RADIUS) {
-        if (first !== undefined) railAfter = true;
-        ball.x = Math.max(RADIUS, Math.min(TABLE_W - RADIUS, ball.x));
-        ball.vx = -ball.vx * RAIL;
-      }
-      if (ball.y < RADIUS || ball.y > TABLE_H - RADIUS) {
-        if (first !== undefined) railAfter = true;
-        ball.y = Math.max(RADIUS, Math.min(TABLE_H - RADIUS, ball.y));
-        ball.vy = -ball.vy * RAIL;
-      }
-      const speed = Math.hypot(ball.vx, ball.vy);
-      const nextSpeed = speed * ROLL - DRAG * HALF_TICK;
-      if (nextSpeed <= STOP) { ball.vx = 0; ball.vy = 0; }
-      else { const factor = nextSpeed / speed; ball.vx *= factor; ball.vy *= factor; }
-    }
-    if (!moving) break;
-    for (let j = 0; j < balls.length; j++) for (let k = j + 1; k < balls.length; k++) {
-      const a = balls[j]; const b = balls[k];
-      if (!a.vx && !a.vy && !b.vx && !b.vy) continue;
-      const px = b.x - a.x; const py = b.y - a.y; const d2 = px * px + py * py;
-      if (d2 >= D2) continue;
-      const d = Math.sqrt(d2);
-      const nx = d > 1e-8 ? px / d : 1, ny = d > 1e-8 ? py / d : 0;
-      const gap = (D - d + 0.001) / 2;
-      a.x -= nx * gap; a.y -= ny * gap; b.x += nx * gap; b.y += ny * gap;
-      const dv = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
-      if (dv <= 0) continue;
-      if (first === undefined && (a.id === 0 || b.id === 0)) first = a.id === 0 ? b.id : a.id;
-      const impulse = dv * 0.977;
-      a.vx -= impulse * nx; a.vy -= impulse * ny;
-      b.vx += impulse * nx; b.vy += impulse * ny;
-    }
-    if (capture && step % FRAME_STEP === FRAME_STEP - 1) replay.frames.push(frame(balls));
+  let elapsed = 0;
+  function record() {
+    if (!capture) return;
+    replay.frames.push(frame(balls));
+    replay.times.push(elapsed*1000);
   }
-  const after = frame(balls).map(b => ({
-    id: b.id,
-    x: Math.min(TABLE_W - RADIUS, Math.max(RADIUS, b.x)),
-    y: Math.min(TABLE_H - RADIUS, Math.max(RADIUS, b.y)),
-  }));
+  record();
+  let fastest=speed;
+  // Each subdivision travels at most two units at the current peak speed.
+  // A finite guard exceeds the free rolling time even without viscous drag.
+  for(let tick=1;fastest>0 && tick<=HZ*12;tick++){
+    const count=Math.ceil(fastest/(2*HZ));
+    const dt=1/(count*HZ);
+    for(let sub=0;sub<count;sub++){
+      elapsed+=dt;
+      let hit=false;
+      for(const b of balls){
+        if(!b.vx&&!b.vy)continue;
+        const v=Math.sqrt(b.vx*b.vx+b.vy*b.vy);
+        const next=Math.max(0,v-(DRAG+ROLL*v)*dt);
+        const travel=dt*(1+next/v)/2;
+        b.x+=b.vx*travel; b.y+=b.vy*travel;
+        const ratio=next<STOP?0:next/v;
+        b.vx*=ratio; b.vy*=ratio;
+      }
+      // Revisit contacts in a packed rack, without applying restitution
+      // again to separating pairs or replaying the same swept interval.
+      for(let pass=0;pass<5;pass++){
+        let changed=false;
+        for(let j=0;j<balls.length;j++){
+          const a=balls[j];
+          const wallX=cushion(a,false), wallY=cushion(a,true);
+          if(wallX||wallY){
+            if(first!==undefined)railAfter=true;
+            changed=hit=true;
+          }
+          for(let k=j+1;k<balls.length;k++){
+            const b=balls[k];
+            if(Math.abs(a.x-b.x)>D+1 || Math.abs(a.y-b.y)>D+1)continue;
+            if(!a.vx&&!a.vy&&!b.vx&&!b.vy)continue;
+            if(!collide(a,b,pass===0?dt:0))continue;
+            if(first===undefined && (!a.id||!b.id))first=a.id||b.id;
+            changed=hit=true;
+          }
+        }
+        if(!changed)break;
+      }
+      fastest=0;
+      for(let n=balls.length-1;n>=0;n--){
+        const b=balls[n];
+        if(falls(b)){
+          record();
+          potted.push(b.id);
+          balls.splice(n,1);
+          hit=true;
+        }else fastest=Math.max(fastest,b.vx*b.vx+b.vy*b.vy);
+      }
+      fastest=Math.sqrt(fastest);
+      if(hit || (sub===count-1 && tick%FRAME_STEP===0))record();
+      if(!fastest)break;
+    }
+  }
+  const after=frame(balls);
   const scratch = potted.includes(0);
   const firstLegal = first !== undefined && (game.shots === 0 ? first !== 8 : target(game, first));
   const foul = scratch || !firstLegal || (!railAfter && potted.length === 0);
@@ -182,7 +247,8 @@ export function playShot(game: Match, shot: Shot, capture = true): { match: Matc
     if (black) message = "A bola 8 caiu na saída e voltou à mesa. " + message;
     if (shots >= SHOT_LIMIT) { winner = "draw"; message = "Limite de 60 tacadas. A mesa terminou empatada."; }
   }
-  if (capture) replay.frames.push(frame(balls), after);
+  record();
+  if (capture) replay.frames.push(after); // Rule-based spotting is outside the timed motion.
   return { match: { balls: after, turn, winner, shots, message }, replay };
 }
 
@@ -207,26 +273,29 @@ function rayLength(cue: Ball, dx: number, dy: number) {
   return Math.max(0, Math.min(tx, ty));
 }
 
-export function aimGuide(game: Match, angle: number): Point | null {
+export function aimGuide(game: Match, angle: number): (Point & {target?:Ball}) | null {
   const cue = game.balls.find(ball => ball.id === 0);
   if (!cue || !Number.isFinite(angle)) return null;
   const dx = Math.cos(angle), dy = Math.sin(angle);
+  let contact:Ball|undefined;
   let t = rayLength(cue, dx, dy);
   for (const ball of game.balls) {
     if (!ball.id) continue;
     const bx = ball.x - cue.x, by = ball.y - cue.y;
     const dot = bx * dx + by * dy, p2 = bx * bx + by * by - dot * dot;
     if (dot <= 0 || p2 > D2) continue;
-    t = Math.min(t, Math.max(0, dot - Math.sqrt(D2 - p2)));
+    const hit=Math.max(0,dot-Math.sqrt(D2-p2));
+    if(hit<t){t=hit;contact=ball;}
   }
-  return { x: cue.x + dx * t, y: cue.y + dy * t };
+  return { x: cue.x + dx * t, y: cue.y + dy * t, target:contact };
 }
 
 type Candidate = Shot & { rank: number };
 function bankPoint(from: Ball, pocket: Point, vertical: boolean, line: number): Point | null {
   const a = vertical ? from.x : from.y, b = vertical ? pocket.x : pocket.y;
   if ((a - line) * (b - line) <= 0 || Math.abs(b - line) < 4) return null;
-  const t = (line - a) / (2 * line - b - a);
+  // The rail damps only the normal component, widening the outgoing angle.
+  const t = (line - a) / (line - a + (line - b)/RAIL);
   if (t <= 0 || t >= 1) return null;
   const u = vertical ? from.y + (pocket.y - from.y) * t : from.x + (pocket.x - from.x) * t;
   if (u < 41 || u > (vertical ? TABLE_H : TABLE_W) - 41 || (!vertical && Math.abs(u - TABLE_W / 2) < 35)) return null;
@@ -244,11 +313,13 @@ function potCandidate(cue: Ball, ball: Ball, pocket: Point, balls: Ball[], bank?
   const cut = aim.x * to.x + aim.y * to.y;
   if (cut < (bank ? 0.48 : 0.26)) return null;
   const travel = to.d + (bank ? Math.sqrt(dist2(bank, pocket)) * 1.3 : 0);
-  const required = Math.sqrt(0.17 * (aim.d + travel / (cut * cut)) + 11) / MAX_SPEED;
+  const path = aim.d + travel/(cut*cut);
+  // Estimate launch speed with rolling resistance, then verify by simulation.
+  const required = ((Math.sqrt(2*DRAG*path + 120**2) + .7*ROLL*path)/MAX_SPEED)**(1/POWER_CURVE);
   if (required > 1.18) return null;
   return {
     angle: Math.atan2(aim.y, aim.x),
-    power: Math.max(0.29, Math.min(1, required * 1.09)),
+    power: Math.max(0.2, Math.min(1, required * 1.09)),
     rank: 160 * cut - aim.d * 0.024 - travel * 0.041 - (bank ? 35 : 0),
   };
 }
