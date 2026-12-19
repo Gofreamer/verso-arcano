@@ -347,3 +347,24 @@ dialog p + p { margin-top: 10px; }
 .bets-page summary { cursor:pointer; width:fit-content; }
 .ticket-history ul { padding:0; list-style:none; }
 .ticket-history li { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; padding:7px 0; border-top:1px solid var(--line); }
+
+
+.lobby-pool {
+  background:
+    radial-gradient(ellipse at 72% 16%, rgba(233,194,111,.28), transparent 47%),
+    repeating-linear-gradient(122deg,#083b32 0 4px,#093d34 4px 7px);
+}
+.lobby-pool::before {
+  content:"8"; position:absolute; top:14%; right:16%;
+  width:clamp(52px,9vw,84px); aspect-ratio:1; display:grid; place-items:center;
+  border-radius:50%; background:radial-gradient(circle at 30% 22%,#52545c,#12171f 42%,#08090c 74%);
+  box-shadow:4px 12px 18px #001d18b9; color:white; font:800 clamp(24px,4vw,38px)/1 Georgia,serif;
+}
+.lobby-pool .lobby-game-copy { position:relative; z-index:1; background:linear-gradient(transparent,#041910e8); }
+@media(min-width:930px) {
+  .lobby-games { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .lobby-games .lobby-game-copy strong { font-size:clamp(25px,3vw,38px); }
+}
+@media(min-width:681px) and (max-width:929px) {
+  .lobby-pool { grid-column:1/-1; min-height:230px; }
+}

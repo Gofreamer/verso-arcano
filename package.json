@@ -9,7 +9,8 @@
     "check": "tsc --noEmit",
     "build:cloudflare": "opennextjs-cloudflare build",
     "deploy:cloudflare": "opennextjs-cloudflare deploy",
-    "preview:cloudflare": "opennextjs-cloudflare preview"
+    "preview:cloudflare": "opennextjs-cloudflare preview",
+    "test:sinuca": "node --import tsx --test tests/sinuca-engine.test.ts"
   },
   "engines": {
     "node": ">=22"

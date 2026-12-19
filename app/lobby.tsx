@@ -1,7 +1,7 @@
-import { ArrowUpRight, Spade, Sparkles } from "lucide-react";
+import { ArrowUpRight, CircleDot, Spade, Sparkles } from "lucide-react";
 
 export default function Lobby({ choose }: {
-  choose: (game: "slot" | "cards") => void;
+  choose: (game: "slot" | "cards" | "pool") => void;
 
 }) {
   return <main className="lobby">
@@ -15,6 +15,9 @@ export default function Lobby({ choose }: {
       </button>
       <button type="button" className="lobby-game lobby-cards" onClick={() => choose("cards")}>
         <span className="lobby-game-copy"><Spade size={19}/><span><strong>Blackjack</strong><small>Mesa de cartas</small></span><ArrowUpRight size={21}/></span>
+      </button>
+      <button type="button" className="lobby-game lobby-pool" onClick={() => choose("pool")}>
+        <span className="lobby-game-copy"><CircleDot size={19}/><span><strong>Sinuca do Tigre</strong><small>Bola 8 contra o mestre da mesa</small></span><ArrowUpRight size={21}/></span>
       </button>
     </div>
   </main>;
