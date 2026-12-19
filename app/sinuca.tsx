@@ -172,7 +172,7 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
     });
     if (!live.current) return;
     const frames = replay.frames.length ? replay.frames.slice(0,-1) : [before,result.balls];
-    const interval = Math.min(34,1850/Math.max(1,frames.length-1));
+    const times = replay.times ?? frames.map((_,i)=>i*25);
     let from: number|undefined, last=0, pocketed=new Set<number>(), prior = before;
     lastClack.current=-999;
     await new Promise<void>(resolve=>{
@@ -184,11 +184,12 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
           setPose(null);
           playSound("cue");
         }
-        const position=(now-from)/interval;
-        const index=Math.min(frames.length-1,Math.floor(position));
+        const elapsed=now-from;
+        let index=last;
+        while(index+1<frames.length && times[index+1]<=elapsed)index++;
         const base=frames[index];
         const next=frames[Math.min(index+1,frames.length-1)];
-        const t=clamp(position-index,0,1);
+        const t=index+1<frames.length ? (elapsed-times[index])/(times[index+1]-times[index]) : 0;
         const byId=new Map(next.map(ball=>[ball.id,ball]));
         const smooth = base.map(ball=>{
           const follow=byId.get(ball.id);
@@ -196,7 +197,14 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
         });
         if(index!==last) {
           const current=new Set(base.map(ball=>ball.id));
-          const dropped=prior.filter(ball=>!current.has(ball.id) && !pocketed.has(ball.id));
+          // A slow display may skip the last visible sample at the pocket.
+          const dropped=prior.filter(ball=>!current.has(ball.id) && !pocketed.has(ball.id)).map(ball=>{
+            for(let i=index-1;i>=last;i--){
+              const lip=frames[i].find(b=>b.id===ball.id);
+              if(lip)return lip;
+            }
+            return ball;
+          });
           if(dropped.length){
             for(const ball of dropped) pocketed.add(ball.id);
             playSound("pocket");
@@ -425,7 +433,10 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
             <circle cx={TABLE_W*.25} cy={TABLE_H*.5} r="2.2" fill="#c1d5ab" opacity=".6"/><circle cx={TABLE_W*.75} cy={TABLE_H*.5} r="2.2" fill="#c1d5ab" opacity=".6"/>
             {POCKETS.map(({x,y},n)=><g key={n}><circle cx={x} cy={y} r={RADIUS*2.02} fill="#1d1718" stroke="#ab8550" strokeWidth={1.2}/><circle cx={x} cy={y} r={RADIUS*1.58} fill="#030a08"/><path d={`M ${x-RADIUS} ${y+RADIUS*.7} q ${RADIUS} ${RADIUS*.5} ${RADIUS*2} 0`} stroke="#293e33" opacity=".6" fill="none"/></g>)}
             <g clipPath={`url(#${id("tableClip")})`}>
-              {white&&guide&&canAim&&<g><line x1={white.x} y1={white.y} x2={guide.x} y2={guide.y} stroke="#fff9dc" opacity=".78" vectorEffect="non-scaling-stroke" strokeWidth={1.65} strokeDasharray="5 5"/><circle cx={guide.x} cy={guide.y} r={RADIUS} stroke="#fff5cf" fill="#f5ffcf" fillOpacity=".06" strokeOpacity=".8" vectorEffect="non-scaling-stroke" strokeWidth={1.6}/></g>}
+              {white&&guide&&canAim&&<g><line x1={white.x} y1={white.y} x2={guide.x} y2={guide.y} stroke="#fff9dc" opacity=".78" vectorEffect="non-scaling-stroke" strokeWidth={1.65} strokeDasharray="5 5"/>{guide.target && <line x1={guide.target.x} y1={guide.target.y}
+                x2={guide.target.x+(guide.target.x-guide.x)*3} y2={guide.target.y+(guide.target.y-guide.y)*3}
+                stroke="#ffd282" strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinecap="round"/>}
+              <circle cx={guide.x} cy={guide.y} r={RADIUS} stroke="#fff5cf" fill="#f5ffcf" fillOpacity=".06" strokeOpacity=".8" vectorEffect="non-scaling-stroke" strokeWidth={1.6}/></g>}
               {cueVisible&&<g transform={`translate(${white.x} ${white.y}) rotate(${aim*180/Math.PI})`}><g transform={`translate(${-(pose?.offset??(8+48*(pull??0)))} 0)`}><path d={`M -184 -4 L ${-RADIUS} -1.4 L ${-RADIUS} 1.4 L -184 4Z`} fill={`url(#${id("cue")})`} stroke="#302015" strokeWidth=".8"/></g>
                 {canAim&&<g className="pool-grip" transform={`translate(${-handleDistance-48*(pull??0)} 0) scale(${1/scale})`}>
                   <circle r="23" fill="transparent"/>
@@ -442,6 +453,7 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
         </div>
         {game&&!won&&<div className="pool-rail" aria-disabled={!canAim} onPointerDown={e=>begin(e,true)} {...gestures}>
           <i style={{width:`${(pull??power)*100}%`}}/>
+          <div className="pool-ticks" aria-hidden="true"/>
           <span>{!canAim?"Tacada em jogo…":pull===null?"← Puxe o taco e solte":pull?"Solte para tacar":"← Puxe para a esquerda"}</span>
           <b>{Math.round((pull??power)*100)}%</b>
           <em style={{right:`${4+(pull??0)*64}%`}}/>

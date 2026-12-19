@@ -108,8 +108,97 @@ test("Mestre can use a cushion without moving balls outside the physics", () => 
   ], { turn: "bot", shots: 25 });
   const { match, replay } = playShot(table, chooseBotShot(table));
   const travel = replay.frames.flatMap(f => f.filter(b => b.id === 9));
-  const nearCushion = travel.findIndex(b => b.y > TABLE_H - RADIUS - 2);
+  const nearCushion = travel.findIndex(b => b.y === TABLE_H - RADIUS);
   assert.ok(nearCushion >= 0 && travel[nearCushion + 1].y < travel[nearCushion].y);
   assert.deepEqual(replay.potted, [9]);
   assert.equal(match.turn, "bot");
+});
+
+test("central breaks spread the rack without overlaps or different server outcomes", () => {
+  for (const power of [.95,1]) {
+    const start=newMatch(72);
+    const shot={angle:0,power};
+    const {match,replay}=playShot(start,shot);
+    const silent=playShot(start,shot,false);
+    assert.deepEqual(silent.match,match);
+    assert.deepEqual(silent.replay.potted,replay.potted);
+    assert.equal(silent.replay.frames.length,0);
+    const spread=start.balls.slice(1).filter(b=>{
+      const end=match.balls.find(v=>v.id===b.id);
+      return end && Math.hypot(end.x-b.x,end.y-b.y)>=100;
+    });
+    assert.ok(spread.length>=6);
+    assert.ok(replay.times.at(-1)!>2500 && replay.times.at(-1)!<6000);
+    for(const f of replay.frames)for(const [i,a] of f.entries()){
+      for(const b of f.slice(i+1))assert.ok(Math.hypot(a.x-b.x,a.y-b.y)>=2*RADIUS-.05);
+    }
+  }
+});
+
+const straight = (offset:number) => playShot(game([
+  {id:0,x:198,y:200},{id:1,x:390,y:200+offset}
+]),{angle:0,power:.55}).replay.frames.slice(0,-1);
+
+test("head-on transfer and cut preserve tangential motion",()=>{
+  const direct=straight(0);
+  const hit=direct.findIndex(f=>f[1].x>390);
+  assert.ok(direct[hit][0].x<369 && direct[hit+1][1].x-direct[hit][1].x>20);
+  const cut=straight(11);
+  const i=cut.findIndex(f=>f[1].x>390);
+  const [a,b]=cut[i], [c,d]=cut[i+1];
+  const ax=c.x-a.x, ay=c.y-a.y, bx=d.x-b.x, by=d.y-b.y;
+  assert.ok(ax>0 && ay<0 && bx>0 && by>0);
+  assert.ok(Math.abs(by/bx-1/Math.sqrt(3))<.01);
+  assert.ok(Math.abs((ax*bx+ay*by)/(Math.hypot(ax,ay)*Math.hypot(bx,by)))<.04);
+});
+
+test("a fine edge transfers momentum while exact tangency and a miss do not",()=>{
+  assert.ok(straight(21.9).some(f=>f[1].y>223));
+  for(const offset of [22,22.1]){
+    assert.ok(straight(offset).every(f=>f[1].x===390 && f[1].y===200+offset));
+  }
+});
+
+test("rolling slows continuously and stronger strokes take longer",()=>{
+  let lastTime=0,lastDistance=0;
+  for(const power of [.12,.18,.25,.35]){
+    const {frames,times}=playShot(game([{id:0,x:198,y:170}]),{angle:0,power}).replay;
+    // Rule-based cue replacement after a foul isn't part of the motion.
+    assert.equal(times.length,frames.length-1);
+    let speed=Infinity;
+    for(let i=1;i<times.length;i++){
+      const dt=times[i]-times[i-1];
+      const dx=frames[i][0].x-frames[i-1][0].x;
+      if(!dt){assert.equal(dx,0);continue;}
+      const next=dx*1000/dt;
+      assert.ok(dt>0 && dx>=0 && next<=speed+2);
+      speed=next;
+    }
+    const distance=frames.at(-2)![0].x-198;
+    assert.ok(speed<8 && distance>lastDistance && times.at(-1)!>lastTime);
+    lastTime=times.at(-1)!;lastDistance=distance;
+  }
+});
+
+test("side shelf accepts a clean approach but lets a ball roll across the mouth",()=>{
+  const run=(x:number,y:number,angle:number)=>playShot(game([{id:0,x,y}]),{angle,power:.32}).replay;
+  const clean=run(450,170,-Math.PI/2);
+  assert.deepEqual(clean.potted,[0]);
+  const lip=clean.frames.slice(0,-1).filter(f=>f.length).at(-1)![0];
+  assert.ok(lip.y<=5 && lip.x===450);
+  const across=run(340,12,0);
+  assert.deepEqual(across.potted,[]);
+  assert.ok(across.frames.some(f=>f[0].x>500 && f[0].y===12));
+  const jaw=run(469,170,-Math.PI/2);
+  assert.deepEqual(jaw.potted,[]);
+  assert.ok(jaw.frames.some(f=>f[0].x<466));
+  assert.deepEqual(run(140,140,-3*Math.PI/4).potted,[0]);
+});
+
+test("one rail reverses and attenuates the normal velocity",()=>{
+  const {frames}=playShot(game([{id:0,x:280,y:100}]),{angle:-Math.PI/2,power:.25}).replay;
+  const peak=frames.findIndex(f=>f[0].y===RADIUS);
+  assert.ok(peak>0 && frames[peak-1][0].y>RADIUS && frames[peak+1][0].y>RADIUS);
+  const stop=frames.at(-2)![0];
+  assert.ok(stop.x===280 && stop.y>100 && stop.y<186);
 });
