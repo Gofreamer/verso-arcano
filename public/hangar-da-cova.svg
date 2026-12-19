@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 485">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#202437"/><stop offset=".57" stop-color="#613c47"/><stop offset="1" stop-color="#342430"/></linearGradient>
+    <radialGradient id="sun"><stop stop-color="#ffd490"/><stop offset="1" stop-color="#e78464"/></radialGradient>
+    <linearGradient id="trail"><stop stop-color="#ffb768" stop-opacity="0"/><stop offset="1" stop-color="#ffcd8c"/></linearGradient>
+    <pattern id="mesh" width="48" height="48" patternUnits="userSpaceOnUse"><path d="M0 48V0H48" fill="none" stroke="#dec09c" stroke-opacity=".10"/></pattern>
+  </defs>
+  <path d="M0 0h768v485H0z" fill="url(#sky)"/>
+  <path d="M0 0h768v485H0z" fill="url(#mesh)"/>
+  <circle cx="568" cy="142" r="103" fill="url(#sun)"/>
+  <path d="M0 333 76 322l105-55 67 41 142-77 108 64 70-29 97-68 103 54v233H0Z" fill="#2e2840"/>
+  <path d="m0 365 127-58 69 42 125-45 89 55 148-68 82 15 128-29v208H0Z" fill="#211c32"/>
+  <path d="M40 365c175-8 322-67 484-181" fill="none" stroke="url(#trail)" stroke-width="6" stroke-linecap="round"/>
+  <path d="M50 356c165-9 307-67 461-175" fill="none" stroke="url(#trail)" stroke-width="1.4" stroke-dasharray="4 8"/>
+  <g transform="translate(565 158) rotate(-30)">
+    <path d="M-91 4q12-16 53-18l39-1-22-30 14-4 40 33 44 3q20 3 23 12-6 10-32 11l-38 1L4 46l-16-2L2 11l-56 2-22 15-11-2 6-19z" fill="#1d2530" stroke="#ffda9d" stroke-width="3" stroke-linejoin="round"/>
+    <path d="m37-13 31 2 11 4-39 1z" fill="#e7a567"/>
+    <path d="M-72 5 12 5m22 0h38" stroke="#b58565" stroke-width="2" stroke-linecap="round"/>
+    <path d="M-42-7h49" stroke="#ffda9d" stroke-width="2" stroke-dasharray="3 7" stroke-linecap="round"/>
+  </g>
+</svg>

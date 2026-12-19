@@ -368,3 +368,22 @@ dialog p + p { margin-top: 10px; }
 @media(min-width:681px) and (max-width:929px) {
   .lobby-pool { grid-column:1/-1; min-height:230px; }
 }
+
+/* Quatro mesas, com navegação compacta em telas pequenas. */
+.lobby-flight {
+  background: #211824 url('/hangar-da-cova.svg') center center / cover no-repeat;
+}
+.lobby-flight .lobby-game-copy {
+  position:relative;
+  background:linear-gradient(transparent,#171018f2);
+}
+@media (min-width:681px) {
+  .lobby-games { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .lobby-games .lobby-game { min-height:clamp(218px,27vw,320px); }
+  .lobby-games .lobby-pool { grid-column:auto; }
+}
+@media (min-width:761px) {
+  .club-bar-inner { grid-template-columns:auto minmax(0,1fr) auto auto; }
+  .club-bar .club-nav { flex-wrap:nowrap; }
+  .club-bar .club-nav button { flex:0 0 auto; }
+}

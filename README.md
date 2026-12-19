@@ -16,3 +16,9 @@ Acesse a mesa pelo Salão. O treino não altera a carteira. O desafio aceita ent
 ## Blackjack clássico
 
 A Cova usa seis baralhos e a banca para no 17, inclusive suave. Blackjack natural paga 3:2; vitória comum, 1:1; empate devolve a entrada. A mesa permite dobrar, dividir até quatro mãos e seguro opcional quando a banca mostra ás (lucro 2:1 se houver blackjack da banca). Áses divididos recebem uma carta por mão e não podem ser divididos de novo nem dobrados. A carteira é fictícia e aceita meia ficha nos pagamentos. O servidor nunca envia o baralho restante e só revela a carta fechada da banca no desfecho. Valide com `pnpm test:blackjack`.
+
+## Aviãozinho da Cova
+
+No Salão, abra **Aviãozinho da Cova**. O voo é individual, usa apenas o saldo fictício do RPG e não tem depósito nem saque. Escolha uma entrada inteira de 1.000 a 500.000 fichas. Após a contagem de decolagem, retire antes que o voo termine para receber o valor da entrada multiplicado, arredondado para baixo em fichas inteiras (até 100×). O resultado é aleatório e independente; pode terminar já na decolagem. A animação estima o valor para exibição, mas o horário de recebimento do servidor decide a retirada.
+
+A rodada e a carteira são atualizadas juntas; retomar a página não reinicia o voo, e refazer a mesma retirada não duplica o pagamento. O cliente não recebe o instante de encerramento antes da hora, e nenhuma regra de Firestore ou credencial nova é necessária: `casino_flight` usa a mesma política de acesso exclusivo pelo Worker. Valide com `pnpm test:voo`.
