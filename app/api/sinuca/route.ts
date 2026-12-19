@@ -22,6 +22,8 @@ const walletPath = (uid: string) => "casino_wallets/user_" + uid;
 const gamePath = (uid: string) => "casino_pool/user_" + uid;
 const json = (data: object, status = 200) => NextResponse.json(data, { status, headers: { "Cache-Control": "no-store" } });
 const fail = (error: string, status = 400) => json({error}, status);
+// O blackjack 3:2 pode deixar meia ficha fictícia na carteira compartilhada.
+const validWalletBalance = (n: number) => n >= 0 && Number.isSafeInteger(n * 2);
 const conflict = () => fail("A mesa ou a carteira mudou em outra aba. Recarregue para continuar.",409);
 const respond = (game: StoredGame | null, balance: number, replay?: Replay) => json({game, balance, replay});
 
@@ -63,7 +65,7 @@ export async function POST(req: NextRequest) {
       if (row && (row.value.match.winner === null || row.value.id === c.id)) return respond(row.value, balance);
       // A delayed retry must never replace a more recent finished game.
       if ((row?.value.id ?? null) !== c.previous) return conflict();
-      if (!wallet || !Number.isSafeInteger(balance) || balance < c.entry) return fail("Saldo fictício insuficiente para o desafio.");
+      if (!wallet || !validWalletBalance(balance) || balance < c.entry) return fail("Saldo fictício insuficiente para o desafio.");
       const seed = crypto.getRandomValues(new Uint32Array(1))[0];
       const game: StoredGame = {id: c.id, entry: c.entry, revision: 0, match: newMatch(seed), payout: 0};
       const charged = {...wallet.value, balance: balance - c.entry, revision: wallet.value.revision + 1};
@@ -85,7 +87,7 @@ export async function POST(req: NextRequest) {
     const game: StoredGame = { ...current, revision: current.revision + 1, match, payout: poolPayout(match.winner, current.entry) };
     const writes: Parameters<typeof commitStates>[0] = [{path,value:game,updateTime:row.updateTime}];
     if (game.payout) {
-      if (!wallet || !Number.isSafeInteger(balance + game.payout)) return fail("Carteira indisponível. Tente novamente.",503);
+      if (!wallet || !validWalletBalance(balance + game.payout)) return fail("Carteira indisponível. Tente novamente.",503);
       writes.push({path:wallet.path,value:{...wallet.value,balance:balance+game.payout,revision:wallet.value.revision+1},updateTime:wallet.updateTime});
     }
     return await commitStates(writes) ? respond(game,balance+game.payout,replay) : conflict();

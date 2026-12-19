@@ -1,0 +1,40 @@
+.bj-enhanced .blackjack-table { align-content: start; }
+.bj-enhanced .blackjack-control { align-self: start; }
+.bj-hands { display: grid; gap: 8px; min-width: 0; }
+.bj-hands.split-hands { grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); }
+.bj-hands .table-hand {
+  border: 1px solid #edbc8828; border-radius: 12px; background: #1a101f75;
+  padding: 10px 6px 8px; min-width: 0; transition: border-color .18s, background-color .18s;
+}
+.bj-hands .hand-active { border-color: #e8bf91; background-color: #352237aa; }
+.bj-enhanced .hand-label { flex-wrap: wrap; }
+.bj-enhanced .hand-flag {
+  border: 1px solid #ddaf81; border-radius: 100px; color: #f4d6b4;
+  padding: 1px 6px; font: inherit; font-size: 10px; line-height: 1.45;
+}
+.bj-enhanced .hand-caption { margin-top: 8px; color: #edc8a3; font-size: 11px; }
+.bj-enhanced .hand-caption strong { display: block; margin-top: 2px; color: #ffecd2; font-size: 12px; }
+.bj-enhanced .table-card { animation: bj-card-slide .28s cubic-bezier(.18,.73,.33,1) both; }
+.bj-enhanced .table-card.reveal { animation-name: bj-card-reveal; animation-duration: .36s; }
+.bj-enhanced .table-card.placeholder { animation: none; }
+.bj-enhanced .table-result[data-result="win"] { border-color: #87b79b; }
+.bj-enhanced .table-result[data-result="loss"] { border-color: #ca8f96; }
+.bj-enhanced .decision button { min-height: 44px; }
+.bj-enhanced dialog ul { padding-inline-start: 18px; margin: 12px 0 0; }
+.bj-enhanced dialog li + li { margin-top: 8px; }
+@keyframes bj-card-slide {
+  from { opacity: 0; transform: translate(14px, -13px) rotate(8deg); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes bj-card-reveal {
+  from { opacity: .5; transform: perspective(400px) rotateY(-90deg); }
+  to { opacity: 1; transform: perspective(400px) rotateY(0deg); }
+}
+@media(max-width: 400px) {
+  .bj-enhanced .blackjack-table { padding: 15px 7px; }
+  .bj-enhanced .blackjack-control { padding: 14px; }
+}
+@media(prefers-reduced-motion: reduce) {
+  .bj-enhanced .table-card, .bj-enhanced .table-card.reveal { animation: none; }
+  .bj-hands .table-hand { transition: none; }
+}

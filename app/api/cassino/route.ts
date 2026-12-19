@@ -1,14 +1,14 @@
 import {NextRequest,NextResponse} from "next/server";
 import {player} from "../conta/auth";
-import {deal,finish,type Hand} from "./cards";
+import {finish,isTableHand,nextShoe,playBlackjack,startBlackjack,visibleBlackjack,type StoredHand} from "./cards";
 import {readWallet,writeWallet,listPlayers} from "./firestore";
 import {startingBalance,validStake,spin,type Wallet} from "../../slot";
 
-type Account=Wallet & {hand?:Hand;email?:string;adjustments?:{by:string;delta:number;at:string}[]};
+type Account=Wallet & {hand?:StoredHand;email?:string;adjustments?:{by:string;delta:number;at:string}[]};
 const empty=():Account=>({balance:startingBalance,revision:0,rounds:[]});
 function visible(w:Account){
   const h=w.hand;
-  return {balance:w.balance,revision:w.revision,rounds:w.rounds,hand:h?{cards:h.cards,dealer:h.result?h.dealer:[h.dealer[0]],result:h.result,stake:h.stake,payout:h.payout}:null};
+  return {balance:w.balance,revision:w.revision,rounds:w.rounds,hand:h?visibleBlackjack(h,w.balance):null};
 }
 const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
 export async function GET(){
@@ -41,11 +41,21 @@ export async function POST(req:NextRequest){
       if(!validStake(b.stake)||w.balance<b.stake)return json({error:"Confira a aposta e o saldo."},400);
       if(b.action==="deal"&&w.hand&&!w.hand.result)return json({error:"Conclua sua mão em andamento."},400);
       w.balance-=b.stake;
-      if(b.action==="deal"){w.hand=deal(b.stake);w.balance+=w.hand.payout;}
-      else{const round={...spin(b.stake),id:crypto.randomUUID(),stake:b.stake};w.balance+=round.prize;w.rounds=[round,...w.rounds].slice(0,8);}
-    }else if(b.action==="hit"||b.action==="stand"){
-      if(!w.hand||w.hand.result)return json({error:"A mão terminou."},400);
-      finish(w.hand,b.action==="hit");w.balance+=w.hand.payout;
+      if(b.action==="deal"){
+        w.hand=startBlackjack(b.stake,nextShoe(w.hand && isTableHand(w.hand)?w.hand:undefined));
+        w.balance+=w.hand.payout;
+      }else{const round={...spin(b.stake),id:crypto.randomUUID(),stake:b.stake};w.balance+=round.prize;w.rounds=[round,...w.rounds].slice(0,8);}
+    }else if(b.action==="hit"||b.action==="stand"||b.action==="double"||b.action==="split"||b.action==="insure"||b.action==="decline"){
+      if(!w.hand||w.hand.result)return json({error:"A mão terminou.",wallet:visible(w)},400);
+      if(isTableHand(w.hand)){
+        const played=playBlackjack(w.hand,b.action,w.balance);
+        if(!played)return json({error:"Ação indisponível para esta mão ou saldo insuficiente.",wallet:visible(w)},400);
+        w.hand=played.hand;
+        w.balance+=played.payout-played.cost;
+      }else{
+        if(b.action!=="hit" && b.action!=="stand")return json({error:"Nesta mão antiga, você só pode pedir carta ou parar.",wallet:visible(w)},400);
+        finish(w.hand,b.action==="hit");w.balance+=w.hand.payout;
+      }
     }else if(b.action!=="activate")return json({error:"Ação inválida."},400);
     if(!managing)w.email=user.email;
     w.revision++;
