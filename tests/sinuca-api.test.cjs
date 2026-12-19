@@ -23,7 +23,7 @@ stub("../app/api/cassino/firestore.ts", {
     return true;
   },
 });
-const { POST } = require("../app/api/sinuca/route.ts");
+const { GET, POST } = require("../app/api/sinuca/route.ts");
 const post = body => POST(new NextRequest("http://localhost/api/sinuca", {
   method: "POST", headers: {origin:"http://localhost"}, body: JSON.stringify(body),
 }));
@@ -65,6 +65,7 @@ for(const entry of [undefined,500000]) {
     const {id}=start(entry);
     const match={...newMatch(72),shots:2,balls:[{id:0,x:450,y:250},{id:8,x:450,y:120}]};
     put(game,{id,match,revision:2,payout:0,...(entry?{entry}:{})});
+    assert.equal((await (await GET()).json()).game.difficulty,"especialista");
     const shot={action:"shot",id,revision:2,angle:-Math.PI/2,power:.46};
     assert.equal((await post({...shot,entry:3000})).status,400);
     const pair=await Promise.all([post(shot),post(shot)]);
@@ -95,4 +96,76 @@ test("shared wallet preserves a half credit left by blackjack", async () => {
   put(game,{...active,match:{...active.match,shots:59}});
   assert.equal((await post({action:"shot",id:cmd.id,revision:0,angle:Math.PI,power:.12})).status,200);
   assert.equal(balance(),2500.5);
+});
+
+test("mode-specific stake ceilings and valid explicit mode", async () => {
+  put(wallet, {balance: 2_000_000.5, revision:0});
+  for (const [entry, difficulty] of [[3_001,"noobinho"],[500_001,"especialista"],[1_000,"lenda"],[2_000_001,"infernal"]]) {
+    assert.equal((await post({...start(entry),difficulty})).status,400);
+  }
+  assert.equal(balance(),2_000_000.5);
+  for (const [entry,difficulty] of [[3_000,"noobinho"],[500_000,"especialista"],[1_000_001,"infernal"]]) {
+    const oldGame=rows.get(game)?.value;
+    const first={...start(entry,oldGame?.id),difficulty};
+    const response=await post(first);
+    assert.equal(response.status,200);
+    assert.equal((await response.json()).game.difficulty,difficulty);
+    assert.equal((await post({action:"retire",id:first.id,revision:0})).status,200);
+  }
+  assert.equal(balance(),496_999.5);
+});
+
+test("mode locked when opening a challenge and no client override during turns", async () => {
+  const first={...start(3000),difficulty:"noobinho"};
+  assert.equal((await post(first)).status,200);
+  for (const retry of [{...first,difficulty:"infernal"},{...start(1000),difficulty:"infernal"}]) {
+    const response=await post(retry);
+    const {game:current} = await response.json();
+    assert.equal(current.difficulty,"noobinho");
+    assert.equal(current.id,first.id);
+  }
+  assert.equal((await post({action:"bot",id:first.id,revision:0,difficulty:"infernal"})).status,400);
+  assert.equal(balance(),497_000);
+});
+
+for (const [difficulty, multiplier, entry] of [["noobinho",3,3_000],["especialista",3,500_000],["infernal",9,712_345]]) {
+  test(`wins in ${difficulty} return ${multiplier} times the stake once`, async () => {
+    const {id}=start(entry);
+    const match={...newMatch(72),shots:2,balls:[{id:0,x:450,y:250},{id:8,x:450,y:120}]};
+    put(game,{id,match,revision:2,payout:0,entry,difficulty});
+    assert.equal((await (await GET()).json()).game.difficulty,difficulty);
+    const shot={action:"shot",id,revision:2,angle:-Math.PI/2,power:.46};
+    const pair=await Promise.all([post(shot),post(shot)]);
+    assert.deepEqual(pair.map(r=>r.status).sort(),[200,409]);
+    assert.equal(balance(),500_000+multiplier*entry);
+    assert.equal(rows.get(game).value.payout,multiplier*entry);
+  });
+}
+
+test("infernal draw returns original stake; overflow rejected without charges", async () => {
+  put(wallet, {balance: Number.MAX_SAFE_INTEGER/2-2_000, revision:0});
+  const huge={...start(1_000),difficulty:"infernal"};
+  assert.equal((await post(huge)).status,400);
+  assert.equal(balance(),Number.MAX_SAFE_INTEGER/2-2_000);
+  put(wallet, {balance: 777_777.5, revision:0});
+  const first={...start(777_777),difficulty:"infernal"};
+  assert.equal((await post(first)).status,200);
+  assert.equal(balance(),0.5);
+  const active=rows.get(game).value;
+  put(game,{...active,match:{...active.match,shots:59}});
+  assert.equal((await post({action:"shot",id:first.id,revision:0,angle:Math.PI,power:.12})).status,200);
+  assert.equal(rows.get(game).value.match.winner,"draw");
+  assert.equal(balance(),777_777.5);
+});
+
+test("the server uses the stored difficulty to play the bot turn", async () => {
+  const {chooseBotShot}=require("../app/sinuca-engine.ts");
+  for (const difficulty of ["noobinho","especialista","infernal"]) {
+    const {id}=start(1000);
+    const match={...newMatch(72),shots:2,turn:"bot",balls:[{id:0,x:360,y:310},{id:8,x:450,y:130},{id:9,x:430,y:120}]};
+    put(game,{id,match,revision:2,payout:0,entry:1000,difficulty});
+    const reply = await (await post({action:"bot",id,revision:2})).json();
+    assert.equal(reply.game.difficulty, difficulty);
+    assert.deepEqual(reply.replay.shot, chooseBotShot(match,difficulty));
+  }
 });

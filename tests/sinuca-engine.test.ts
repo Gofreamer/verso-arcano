@@ -202,3 +202,61 @@ test("one rail reverses and attenuates the normal velocity",()=>{
   const stop=frames.at(-2)![0];
   assert.ok(stop.x===280 && stop.y>100 && stop.y<186);
 });
+
+test("Especialista and its default preserve the previous production choices", () => {
+  // Golden choices recorded from df5dda4dac1d4819b9bfebf198a399f667cdffa7.
+  const cases = [
+    {seed: 0, angle: -0.17756479139666728, power: 0.3353952134949873},
+    {seed: 5, angle: 0.39536972661137704, power: 0.48449812479203763},
+    {seed: 19, angle: -1.203474284000372, power: 0.4989956907194696},
+  ];
+  for (const {seed,angle,power} of cases) {
+    const table = playShot(newMatch(seed), {angle:seed/1000 - .006,power:1},false).match;
+    table.turn = "bot";
+    const chosen = chooseBotShot(table,"especialista");
+    assert.deepEqual(chosen,chooseBotShot(table));
+    assert.ok(Math.abs(chosen.angle-angle)<1e-12 && Math.abs(chosen.power-power)<1e-12);
+  }
+});
+
+test("Noobinho can finish an open straight pot; all levels choose repeatable valid shots", () => {
+  const table=game([{id:0,x:450,y:200},{id:9,x:450,y:76},{id:8,x:650,y:280}],{turn:"bot",shots:4});
+  const immutable=structuredClone(table);
+  for(const level of ["noobinho","especialista","infernal"] as const) {
+    const shot = chooseBotShot(table,level);
+    assert.deepEqual(shot,chooseBotShot(table,level));
+    assert.ok(Number.isFinite(shot.angle) && shot.power>=.12 && shot.power<=1);
+    assert.deepEqual(playShot(table,shot,true).match,playShot(table,shot,false).match);
+  }
+  assert.deepEqual(playShot(table,chooseBotShot(table,"noobinho"),false).replay.potted,[9]);
+  assert.deepEqual(table,immutable);
+});
+
+test("Infernal finds a cushion escape and pot when Especialista hands the table over", () => {
+  const table=game([
+    {id:0,x:854.82,y:354.25},{id:3,x:586.45,y:318.37},
+    {id:8,x:820.74,y:347.91},{id:15,x:686.47,y:234.68},
+  ],{turn:"bot",shots:14});
+  const regular=playShot(table,chooseBotShot(table,"especialista"),false);
+  const harder=playShot(table,chooseBotShot(table,"infernal"),true);
+  assert.deepEqual(regular.replay.potted,[]);
+  assert.equal(regular.match.turn,"player");
+  assert.deepEqual(harder.replay.potted,[15]);
+  assert.equal(harder.match.turn,"bot");
+  assert.equal(harder.match.winner,null);
+});
+
+test("Infernal wins a majority against Especialista across seeded matches with alternating sides", () => {
+  let wins = 0;
+  for(let seed=1;seed<=40;seed++) {
+    let table = newMatch(9541+seed*11149);
+    const hard = seed % 2 ? "bot" : "player";
+    while(!table.winner) {
+      const shot=chooseBotShot(table,table.turn===hard?"infernal":"especialista");
+      table=playShot(table,shot,false).match;
+      assert.ok(table.shots<=60);
+    }
+    if(table.winner===hard) wins++;
+  }
+  assert.ok(wins>=24,"Infernal wins: "+wins);
+});

@@ -9,6 +9,7 @@ export const POCKETS: { x: number; y: number }[] = [
 export type Ball = { id: number; x: number; y: number };
 export type Shot = { angle: number; power: number };
 export type Side = "player" | "bot";
+export type BotDifficulty = "noobinho" | "especialista" | "infernal";
 export type Match = { balls: Ball[]; turn: Side; winner: Side | "draw" | null; shots: number; message: string };
 export type Frame = Ball[];
 export type Replay = { side: Side; shot: Shot; frames: Frame[]; times: number[]; potted: number[] };
@@ -324,7 +325,7 @@ function potCandidate(cue: Ball, ball: Ball, pocket: Point, balls: Ball[], bank?
   };
 }
 
-export function chooseBotShot(game: Match): Shot {
+function chooseSpecialistShot(game: Match): Shot {
   const cue = game.balls.find(b => b.id === 0);
   if (!cue || game.winner) return { angle: 0, power: 0.55 };
   const legal = game.balls.filter(b => target(game, b.id));
@@ -383,4 +384,163 @@ export function chooseBotShot(game: Match): Shot {
     if (own > 0 && !foul && match.turn === game.turn && result > 102) break;
   }
   return best;
+}
+
+// Difficulty changes the bot's decisions only. All resulting shots use playShot.
+const CUSHIONS: [boolean, number][] = [[true, RADIUS], [true, TABLE_W - RADIUS], [false, RADIUS], [false, TABLE_H - RADIUS]];
+const clampPower = (p: number) => Math.min(1, Math.max(0.12, p));
+const legalBalls = (game: Match) => {
+  const clear = isClear(game.balls, game.turn);
+  return game.balls.filter(b => clear ? b.id === 8 : belongs(b.id, game.turn));
+};
+
+function boardSeed(game: Match) {
+  let h = Math.imul(game.shots + 1, 0x9e3779b1);
+  for (const b of game.balls) {
+    h ^= Math.imul(b.id + 1, 8011) ^ Math.imul(Math.round(b.x * 100), 5113) ^ Math.imul(Math.round(b.y * 100), 7099);
+    h = Math.imul(h, 0x85ebca6b) ^ (h >>> 13);
+  }
+  return h >>> 0;
+}
+
+function chooseBeginnerShot(game: Match, cue: Ball): Shot {
+  const random = generator(boardSeed(game));
+  const legal = legalBalls(game);
+  const options: Candidate[] = [];
+  for (const ball of legal) for (const pocket of POCKETS) {
+    const c = potCandidate(cue, ball, pocket, game.balls);
+    if (c) options.push(c);
+  }
+  options.sort((a,b) => b.rank - a.rank);
+  // Usually sees the obvious pot. Sometimes chooses another look or misjudges pace.
+  const choice = random() < .76 ? 0 : Math.min(options.length - 1, 1 + Math.floor(random() * 2));
+  const plan = options[choice];
+  if (plan) {
+    const clean = random() < .29 || plan.rank > 133;
+    const wobble = clean ? .002 : .013 + random() * .020;
+    return {
+      angle: plan.angle + wobble * (random() * 2 - 1),
+      power: clampPower(plan.power * (clean ? 1.08 : .87 + random() * .38)),
+    };
+  }
+
+  // On a closed table the beginner still tries to hit a legal ball; no shot clairvoyance.
+  const ordered = legal.slice().sort((a,b) => dist2(a,cue) - dist2(b,cue));
+  const ball = ordered.find(b => pathFree(cue,b,game.balls,0,b.id)) ?? ordered[0];
+  if (!ball) return { angle: 0, power: .48 };
+  const heading = Math.atan2(ball.y - cue.y, ball.x - cue.x);
+  const distance = Math.sqrt(dist2(ball,cue));
+  return { angle: heading + (random() * 2 - 1) * Math.min(.034, 7 / Math.max(1,distance)),
+    power: Math.min(.94, .47 + distance / 1850 + random() * .16) };
+}
+
+type ElitePlan = Candidate & { key: string };
+function chooseEliteShot(game: Match, cue: Ball): Shot {
+  const legal = legalBalls(game);
+  const central: ElitePlan[] = [];
+  const alternate: ElitePlan[] = [];
+  const save = (bag: ElitePlan[], plan: Candidate | null, key: string) => {
+    if (plan) bag.push({...plan,key});
+  };
+  for (const ball of legal) for (const [n, pocket] of POCKETS.entries()) {
+    const id = ball.id + "/" + n;
+    save(central, potCandidate(cue,ball,pocket,game.balls), id);
+    const pocketAxis = n === 1 || n === 4 ? {x: 1,y: 0} :
+      {x: Math.SQRT1_2, y: (pocket.x < TABLE_W / 2) === (pocket.y < TABLE_H / 2) ? -Math.SQRT1_2 : Math.SQRT1_2};
+    for (const d of [-7, 7]) {
+      const edge = {x:pocket.x + d * pocketAxis.x,y:pocket.y + d * pocketAxis.y};
+      save(alternate, potCandidate(cue,ball,edge,game.balls), id);
+    }
+    for (const [i,[vertical,line]] of CUSHIONS.entries()) {
+      const bank = bankPoint(ball,pocket,vertical,line);
+      if (bank) save(central,potCandidate(cue,ball,pocket,game.balls,bank),id + "/" + i);
+    }
+  }
+  central.sort((a,b) => b.rank-a.rank);
+  alternate.sort((a,b) => b.rank-a.rank);
+
+  // Simulate different pace choices to play position, not just whichever pot lands first.
+  const candidates: Shot[] = [];
+  const seen = new Set<string>();
+  const add = (angle: number, power: number) => {
+    const normalized = Math.atan2(Math.sin(angle),Math.cos(angle));
+    const p = clampPower(power);
+    const key = normalized.toFixed(4) + "/" + p.toFixed(3);
+    if (!seen.has(key)) { seen.add(key); candidates.push({angle:normalized,power:p}); }
+  };
+  for (const c of central.slice(0,6)) add(c.angle,c.power);
+  for (const c of central.slice(0,3)) { add(c.angle,c.power-.10); add(c.angle,c.power+.15); }
+  const used = new Set<string>();
+  for (const c of alternate) {
+    if (used.has(c.key)) continue;
+    used.add(c.key);
+    add(c.angle,c.power);
+    add(c.angle,c.power+.12);
+    if (used.size >= 2) break;
+  }
+  const contact = legal.slice().sort((a,b) => dist2(a,cue)-dist2(b,cue));
+  const visible = contact.filter(b => pathFree(cue,b,game.balls,0,b.id));
+  const direct = visible.length ? visible : contact;
+  if (!visible.length) {
+    // Escape a snooker by measuring possible one-rail paths to a legal first contact.
+    for (const ball of contact.slice(0,3)) for (const [vertical,line] of CUSHIONS) {
+      const bounce = bankPoint(cue,ball,vertical,line);
+      if (!bounce || !pathFree(cue,bounce,game.balls,0,ball.id) || !pathFree(bounce,ball,game.balls,0,ball.id)) continue;
+      const angle = Math.atan2(bounce.y-cue.y,bounce.x-cue.x);
+      add(angle,.91);
+      add(angle + .014,.96);
+      add(angle - .014,.92);
+    }
+  }
+  for (const b of direct.slice(0,4)) {
+    const heading = Math.atan2(b.y-cue.y,b.x-cue.x);
+    for (const offset of [0,-.047,.047]) add(heading+offset,.79);
+  }
+
+  function position(result: Match): number {
+    const nextCue = result.balls.find(b => b.id === 0);
+    if (!nextCue) return 0;
+    let best = 0;
+    let looks = 0;
+    for (const b of legalBalls(result)) for (const pocket of POCKETS) {
+      const p = potCandidate(nextCue,b,pocket,result.balls);
+      if (!p) continue;
+      looks++;
+      best = Math.max(best,(p.rank + 45) / (0.78 + p.power * .5));
+    }
+    return best + Math.min(looks,5) * 7;
+  }
+
+  let best = candidates[0] ?? {angle:0,power:.70};
+  let value = -Infinity;
+  // Dense positions cost more per simulation, so keep their budget lower.
+  // No replays, recursion, wall-clock decisions or unbounded search.
+  const cap = game.balls.length >= 12 ? 14 : 22;
+  for (const shot of candidates.slice(0,cap)) {
+    const {match,replay} = playShot(game,shot,false);
+    if (match.winner === game.turn) return shot;
+    const lost = match.winner === other(game.turn);
+    const foul = /^Falta|^A branca caiu/.test(match.message) || replay.potted.includes(0);
+    const own = replay.potted.filter(id => belongs(id,game.turn)).length;
+    const opposing = replay.potted.filter(id => belongs(id,other(game.turn))).length;
+    const stays = match.turn === game.turn;
+    let score = lost ? -1e6 : match.winner === "draw" ? 50 :
+      own * 290 - opposing * 86 - (foul ? 340 : 0) + (stays ? 100 : 0);
+    if (!foul && match.winner === null) {
+      const positional = position(match);
+      score += stays ? positional * .61 : -positional * .47;
+    }
+    if (score > value) { value = score; best = shot; }
+    // A strong pot that leaves an open next shot is enough. Don't search for
+    // an imaginary perfection after position is already secured.
+    if (stays && !foul && (score > 515 || (score > 474 && match.balls.length > 9))) break;
+  }
+  return best;
+}
+
+export function chooseBotShot(game: Match, difficulty: BotDifficulty = "especialista"): Shot {
+  if (difficulty === "especialista") return chooseSpecialistShot(game);
+  const cue = game.balls.find(b => b.id === 0);
+  if (!cue || game.winner || game.shots === 0) return chooseSpecialistShot(game);
+  return difficulty === "noobinho" ? chooseBeginnerShot(game,cue) : chooseEliteShot(game,cue);
 }
