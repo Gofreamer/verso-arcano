@@ -11,21 +11,42 @@ export type Shot = { angle: number; power: number };
 export type Side = "player" | "bot";
 export type Match = { balls: Ball[]; turn: Side; winner: Side | "draw" | null; shots: number; message: string };
 export type Frame = Ball[];
-export type Replay = { side: Side; shot: Shot; frames: Frame[]; potted: number[] };
+export type ReplayEvent = { timeMs: number; kind: "ball" | "rail" | "pocket"; ballId: number; strength: number; pocket?: number };
+export type Replay = { side: Side; shot: Shot; frames: Frame[]; potted: number[]; frameMs?: number; events?: ReplayEvent[] };
 
 type Point = { x: number; y: number };
 type Motion = Ball & { vx: number; vy: number };
 const D = 2 * RADIUS;
 const D2 = D * D;
-const HALF_TICK = 0.5;
-const STEPS = 625;
-const DRAG = 0.065;
-const ROLL = 0.998;
-const RAIL = 0.84;
-const MAX_SPEED = 19;
-const STOP = 0.12;
+// Velocities are table units per second. Replay time is not tied to a display refresh rate.
+const DT = 1 / 120;
+const FRAME_STEP = 3;
+const FRAME_MS = 25;
+const STEPS = 492;
+const STOP = 4;
+const DRAG = 125;
+const ROLL = 0.68;
+const RAIL = 0.83;
+const JAW = 0.68;
+const MAX_SPEED = 1910;
+const BREAK_SPEED = 2450;
+const FOOT_SPOT = TABLE_W * 0.75;
 const SHOT_LIMIT = 60;
-const FRAME_STEP = 12;
+const EPS = 1e-8;
+const SIDE_MOUTH = 32;
+const CORNER_MOUTH = 29;
+const JAW_RADIUS = RADIUS + 1.25;
+const MID = TABLE_W / 2;
+const RAILS = [
+  { vertical: false, edge: 0, sign: 1, lo: CORNER_MOUTH, hi: MID - SIDE_MOUTH },
+  { vertical: false, edge: 0, sign: 1, lo: MID + SIDE_MOUTH, hi: TABLE_W - CORNER_MOUTH },
+  { vertical: false, edge: TABLE_H, sign: -1, lo: CORNER_MOUTH, hi: MID - SIDE_MOUTH },
+  { vertical: false, edge: TABLE_H, sign: -1, lo: MID + SIDE_MOUTH, hi: TABLE_W - CORNER_MOUTH },
+  { vertical: true, edge: 0, sign: 1, lo: CORNER_MOUTH, hi: TABLE_H - CORNER_MOUTH },
+  { vertical: true, edge: TABLE_W, sign: -1, lo: CORNER_MOUTH, hi: TABLE_H - CORNER_MOUTH },
+];
+const JAWS = RAILS.flatMap(r => [r.lo, r.hi].map(p => r.vertical ? { x: r.edge, y: p } : { x: p, y: r.edge }));
+const launchSpeed = (power: number, breaking: boolean) => (breaking ? BREAK_SPEED : MAX_SPEED) * Math.pow(power, 1.23);
 const other = (side: Side): Side => side === "player" ? "bot" : "player";
 const belongs = (id: number, side: Side) => side === "player" ? id >= 1 && id <= 7 : id >= 9 && id <= 15;
 const label = (side: Side) => side === "player" ? "Você" : "O Mestre";
@@ -54,13 +75,20 @@ export function newMatch(seed = 104729): Match {
   const stripe = shuffled.splice(shuffled.findIndex(id => id > 8), 1)[0];
   const rear = random() < 0.5 ? [solid, stripe] : [stripe, solid];
   const balls: Ball[] = [{ id: 0, x: 198, y: 225 }];
-  const spacing = D + 0.18;
+  const spacing = D + 0.58;
   for (let row = 0; row < 5; row++) {
     for (let col = 0; col <= row; col++) {
       const id = row === 2 && col === 1 ? 8
         : row === 4 && col === 0 ? rear[0]
         : row === 4 && col === 4 ? rear[1] : shuffled.pop()!;
-      balls.push({ id, x: rounded(600 + row * spacing * Math.sqrt(3) / 2), y: rounded(225 + (col - row / 2) * spacing) });
+      // Seeded sub-pixel rack spacing mimics the tiny differences between real breaks.
+      // Preserve the 8 on the center line and the front/rear spot alignment.
+      const dx = (random() * 2 - 1) * 0.23;
+      const dy = (random() * 2 - 1) * 0.23;
+      balls.push({ id,
+        x: rounded(FOOT_SPOT + row * spacing * Math.sqrt(3) / 2 + (row > 0 && row < 4 && id !== 8 ? dx : 0)),
+        y: rounded(TABLE_H / 2 + (col - row / 2) * spacing + (row && id !== 8 ? dy : 0)),
+      });
     }
   }
   return { balls, turn: "player", winner: null, shots: 0, message: "Você abre a mesa. Joga de lisas; o Mestre joga de listradas." };
@@ -85,76 +113,187 @@ function spot(balls: Ball[], id: number, x: number): Ball {
   return { id, x, y };
 }
 
-function nearPocket(x: number, y: number): boolean {
-  if (y > 25 && y < TABLE_H - 25) return false;
-  const dy = Math.min(y, TABLE_H - y);
-  if (x <= 25 || x >= TABLE_W - 25) return Math.min(x, TABLE_W - x) ** 2 + dy * dy <= 25 ** 2;
-  return (x - TABLE_W / 2) ** 2 + dy * dy <= 22 ** 2;
+type Impact = { time: number; kind: "ball"; a: Motion; b: Motion }
+  | { time: number; kind: "rail"; a: Motion; nx: number; ny: number; jaw?: Point; wall?: number }
+  | { time: number; kind: "pocket"; a: Motion; pocket: number };
+
+// First time two circles can touch, measured against their continuous relative trajectory.
+function sweep(x: number, y: number, vx: number, vy: number, r: number, max: number) {
+  const approach = x * vx + y * vy;
+  if (approach >= -EPS) return Infinity;
+  const penetration = x * x + y * y - r * r;
+  if (penetration <= 0) return 0;
+  const vv = vx * vx + vy * vy;
+  if (penetration > (-2 * approach) * max || vv <= EPS) return Infinity;
+  const disc = approach * approach - vv * penetration;
+  if (disc <= EPS) return Infinity;
+  const hit = penetration / (-approach + Math.sqrt(disc));
+  return hit <= max ? hit : Infinity;
+}
+
+function tableImpact(a: Motion, max: number, back = true): Impact | undefined {
+  // Away from the perimeter a table collision is impossible this step.
+  const reach = Math.max(Math.abs(a.vx), Math.abs(a.vy)) * max + RADIUS + 2;
+  if (a.x > reach && a.x < TABLE_W - reach && a.y > reach && a.y < TABLE_H - reach) return undefined;
+
+  let best: Impact | undefined;
+  let time = max + EPS;
+  const rail = (t: number, nx: number, ny: number, jaw?: Point, wall?: number) => {
+    if (t < -EPS || t >= time) return;
+    time = Math.max(0, t); best = { time, kind: "rail", a, nx, ny, jaw, wall };
+  };
+  const pocket = (t: number, index: number) => {
+    if (t < -EPS || t >= time) return;
+    time = Math.max(0, t); best = { time, kind: "pocket", a, pocket: index };
+  };
+  for (const r of RAILS) {
+    const v = r.vertical ? a.vx : a.vy;
+    if (v * r.sign >= -EPS) continue;
+    const q = r.vertical ? a.x : a.y;
+    const wall = r.edge + r.sign * RADIUS;
+    // A simultaneous rack/contact correction can introduce microscopic penetration.
+    const rawTime = (wall - q) / v;
+    if (rawTime < 0 && Math.abs(wall - q) > 2.5) continue;
+    const t = Math.max(0, rawTime);
+    const along = r.vertical ? a.y + a.vy * t : a.x + a.vx * t;
+    if (along >= r.lo && along <= r.hi) rail(t, r.vertical ? r.sign : 0, r.vertical ? 0 : r.sign, undefined, wall);
+  }
+  for (const jaw of JAWS) {
+    if (Math.abs(a.x - jaw.x) > reach || Math.abs(a.y - jaw.y) > reach) continue;
+    const t = sweep(a.x - jaw.x, a.y - jaw.y, a.vx, a.vy, JAW_RADIUS, time);
+    if (!Number.isFinite(t) || t >= time) continue;
+    // An angled strike on the nose redirects the ball instead of sucking it in.
+    const x = a.x + a.vx * t - jaw.x, y = a.y + a.vy * t - jaw.y;
+    const length = Math.hypot(x, y);
+    if (length > EPS) rail(t, x / length, y / length, jaw);
+  }
+
+  // A side pocket accepts only an outward crossing between its two jaws.
+  const side = a.vy < -EPS ? 0 : a.vy > EPS ? 1 : -1;
+  if (side >= 0) {
+    const lip = side === 0 ? -1 : TABLE_H + 1;
+    const t = (lip - a.y) / a.vy;
+    const x = a.x + a.vx * t;
+    if (Math.abs(x - MID) <= SIDE_MOUTH - JAW_RADIUS + 0.8) pocket(t, side === 0 ? 1 : 4);
+  }
+  // A corner opening lies on the diagonal between the two cushion noses.
+  for (const p of [0, 2, 3, 5]) {
+    const c = POCKETS[p], sx = c.x === 0 ? 1 : -1, sy = c.y === 0 ? 1 : -1;
+    const vx = a.vx * sx, vy = a.vy * sy, v = vx + vy;
+    if (v >= -EPS) continue;
+    const x = (a.x - c.x) * sx, y = (a.y - c.y) * sy;
+    if (x > reach + CORNER_MOUTH || y > reach + CORNER_MOUTH) continue;
+    const t = (4 - x - y) / v;
+    if (Math.abs((x + vx * t) - (y + vy * t)) <= 21) pocket(t, p);
+  }
+
+  // The back of a mouth is a cushion too, not an escape beyond the table.
+  if (back) {
+    const rim = 9;
+    if (a.vx < -EPS) rail((-rim - a.x) / a.vx, 1, 0, undefined, -rim);
+    if (a.vx > EPS) rail((TABLE_W + rim - a.x) / a.vx, -1, 0, undefined, TABLE_W + rim);
+    if (a.vy < -EPS) rail((-rim - a.y) / a.vy, 0, 1, undefined, -rim);
+    if (a.vy > EPS) rail((TABLE_H + rim - a.y) / a.vy, 0, -1, undefined, TABLE_H + rim);
+  }
+  return best;
 }
 
 export function playShot(game: Match, shot: Shot, capture = true): { match: Match; replay: Replay } {
-  const replay: Replay = { side: game.turn, shot, frames: [], potted: [] };
+  const replay: Replay = { side: game.turn, shot, frames: [], potted: [], ...(capture ? { frameMs: FRAME_MS, events: [] } : {}) };
   if (game.winner || !valid(shot)) return { match: game, replay };
-  let balls: Motion[] = game.balls.map(ball => ({ ...ball, vx: 0, vy: 0 }));
+  const balls: Motion[] = game.balls.map(ball => ({ ...ball, vx: 0, vy: 0 }));
   const cue = balls.find(ball => ball.id === 0);
   if (!cue) return { match: game, replay };
-  cue.vx = Math.cos(shot.angle) * MAX_SPEED * shot.power;
-  cue.vy = Math.sin(shot.angle) * MAX_SPEED * shot.power;
+  const speed = launchSpeed(shot.power, game.shots === 0);
+  cue.vx = Math.cos(shot.angle) * speed;
+  cue.vy = Math.sin(shot.angle) * speed;
   const potted = replay.potted;
   let first: number | undefined;
   let railAfter = false;
+  const event = (timeMs: number, kind: ReplayEvent["kind"], ballId: number, normalSpeed: number, pocket?: number) => {
+    if (!replay.events || (replay.events.length >= 84 && kind !== "pocket")) return;
+    const strength = Math.min(1, normalSpeed / MAX_SPEED);
+    if (kind !== "pocket" && strength < 0.022) return;
+    replay.events.push({ timeMs: Math.round(timeMs), kind, ballId, strength: rounded(strength), ...(pocket === undefined ? {} : { pocket }) });
+  };
+  const move = (t: number) => { for (const b of balls) { b.x += b.vx * t; b.y += b.vy * t; } };
   if (capture) replay.frames.push(frame(balls));
   for (let step = 0; step < STEPS; step++) {
-    let moving = false;
-    for (let n = balls.length - 1; n >= 0; n--) {
-      const ball = balls[n];
-      if (ball.vx === 0 && ball.vy === 0) continue;
-      moving = true;
-      ball.x += ball.vx * HALF_TICK; ball.y += ball.vy * HALF_TICK;
-      if (nearPocket(ball.x, ball.y)) {
-        potted.push(ball.id);
-        balls.splice(n, 1);
-        continue;
+    if (!balls.some(b => b.vx || b.vy)) break;
+    let remain = DT;
+    // A dense break can chain many impacts in one tick. Bound computation, but never tunnel
+    // by advancing the unprocessed tail if the contact budget is exhausted.
+    for (let hits = 0; remain > EPS && hits < 22; hits++) {
+      let best: Impact | undefined;
+      let earliest = remain + EPS;
+      for (let i = 0; i < balls.length; i++) {
+        const a = balls[i];
+        if (a.vx || a.vy) {
+          const table = tableImpact(a, earliest);
+          if (table && table.time < earliest) { best = table; earliest = table.time; }
+        }
+        for (let j = i + 1; j < balls.length; j++) {
+          const b = balls[j];
+          const vx = a.vx - b.vx, vy = a.vy - b.vy;
+          if (!vx && !vy) continue;
+          const x = a.x - b.x, y = a.y - b.y;
+          if (Math.abs(x) > D + Math.abs(vx) * earliest || Math.abs(y) > D + Math.abs(vy) * earliest) continue;
+          const t = sweep(x, y, vx, vy, D, earliest);
+          if (t < earliest) { earliest = t; best = { time: t, kind: "ball", a, b }; }
+        }
       }
-      if (ball.x < RADIUS || ball.x > TABLE_W - RADIUS) {
-        if (first !== undefined) railAfter = true;
-        ball.x = Math.max(RADIUS, Math.min(TABLE_W - RADIUS, ball.x));
-        ball.vx = -ball.vx * RAIL;
+      if (!best || earliest > remain) { move(remain); remain = 0; break; }
+      move(earliest);
+      remain -= earliest;
+      const timeMs = (step * DT + DT - remain) * 1000;
+      const { a } = best;
+      if (best.kind === "pocket") {
+        potted.push(a.id);
+        event(timeMs, "pocket", a.id, Math.hypot(a.vx, a.vy), best.pocket);
+        balls.splice(balls.indexOf(a), 1);
+      } else if (best.kind === "rail") {
+        const { nx, ny, jaw, wall } = best;
+        const toward = -(a.vx * nx + a.vy * ny);
+        if (first !== undefined && toward > EPS) railAfter = true;
+        const restitution = jaw ? JAW : RAIL;
+        if (toward > EPS) {
+          a.vx += nx * (1 + restitution) * toward;
+          a.vy += ny * (1 + restitution) * toward;
+          a.vx *= 0.994; a.vy *= 0.994;
+        }
+        if (jaw) { a.x = jaw.x + nx * (JAW_RADIUS + 0.002); a.y = jaw.y + ny * (JAW_RADIUS + 0.002); }
+        else if (wall !== undefined) {
+          if (nx) a.x = wall + nx * 0.002;
+          else a.y = wall + ny * 0.002;
+        }
+        event(timeMs, "rail", a.id, toward);
+      } else {
+        const b = best.b;
+        const x = b.x - a.x, y = b.y - a.y, distance = Math.hypot(x, y);
+        const nx = distance > EPS ? x / distance : 1, ny = distance > EPS ? y / distance : 0;
+        const approach = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+        const overlap = Math.max(0.001, (D - distance + 0.002) / 2);
+        a.x -= nx * overlap; a.y -= ny * overlap;
+        b.x += nx * overlap; b.y += ny * overlap;
+        if (approach > EPS) {
+          if (first === undefined && (a.id === 0 || b.id === 0)) first = a.id === 0 ? b.id : a.id;
+          const transfer = approach * 0.975;
+          a.vx -= transfer * nx; a.vy -= transfer * ny;
+          b.vx += transfer * nx; b.vy += transfer * ny;
+          event(timeMs, "ball", a.id === 0 ? b.id : a.id, approach);
+        }
       }
-      if (ball.y < RADIUS || ball.y > TABLE_H - RADIUS) {
-        if (first !== undefined) railAfter = true;
-        ball.y = Math.max(RADIUS, Math.min(TABLE_H - RADIUS, ball.y));
-        ball.vy = -ball.vy * RAIL;
-      }
-      const speed = Math.hypot(ball.vx, ball.vy);
-      const nextSpeed = speed * ROLL - DRAG * HALF_TICK;
-      if (nextSpeed <= STOP) { ball.vx = 0; ball.vy = 0; }
-      else { const factor = nextSpeed / speed; ball.vx *= factor; ball.vy *= factor; }
     }
-    if (!moving) break;
-    for (let j = 0; j < balls.length; j++) for (let k = j + 1; k < balls.length; k++) {
-      const a = balls[j]; const b = balls[k];
-      if (!a.vx && !a.vy && !b.vx && !b.vy) continue;
-      const px = b.x - a.x; const py = b.y - a.y; const d2 = px * px + py * py;
-      if (d2 >= D2) continue;
-      const d = Math.sqrt(d2);
-      const nx = d > 1e-8 ? px / d : 1, ny = d > 1e-8 ? py / d : 0;
-      const gap = (D - d + 0.001) / 2;
-      a.x -= nx * gap; a.y -= ny * gap; b.x += nx * gap; b.y += ny * gap;
-      const dv = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
-      if (dv <= 0) continue;
-      if (first === undefined && (a.id === 0 || b.id === 0)) first = a.id === 0 ? b.id : a.id;
-      const impulse = dv * 0.977;
-      a.vx -= impulse * nx; a.vy -= impulse * ny;
-      b.vx += impulse * nx; b.vy += impulse * ny;
+    for (const b of balls) {
+      if (!b.vx && !b.vy) continue;
+      const v = Math.hypot(b.vx, b.vy);
+      const next = Math.max(0, v * Math.exp(-ROLL * DT) - DRAG * DT);
+      if (next <= STOP) { b.vx = 0; b.vy = 0; }
+      else { const scale = next / v; b.vx *= scale; b.vy *= scale; }
     }
     if (capture && step % FRAME_STEP === FRAME_STEP - 1) replay.frames.push(frame(balls));
   }
-  const after = frame(balls).map(b => ({
-    id: b.id,
-    x: Math.min(TABLE_W - RADIUS, Math.max(RADIUS, b.x)),
-    y: Math.min(TABLE_H - RADIUS, Math.max(RADIUS, b.y)),
-  }));
+  const after = frame(balls);
   const scratch = potted.includes(0);
   const firstLegal = first !== undefined && (game.shots === 0 ? first !== 8 : target(game, first));
   const foul = scratch || !firstLegal || (!railAfter && potted.length === 0);
@@ -167,7 +306,7 @@ export function playShot(game: Match, shot: Shot, capture = true): { match: Matc
     winner = !foul && isClear(game.balls, game.turn) ? game.turn : other(game.turn);
     message = winner === game.turn ? label(winner) + " encaçapou a bola 8 e venceu!" : "A bola 8 caiu numa tacada irregular. " + label(winner) + " venceu a mesa.";
   } else {
-    if (black) after.push(spot(after, 8, 600));
+    if (black) after.push(spot(after, 8, FOOT_SPOT));
     if (foul) {
       const i = after.findIndex(ball => ball.id === 0);
       if (i >= 0) after.splice(i, 1);
@@ -182,7 +321,14 @@ export function playShot(game: Match, shot: Shot, capture = true): { match: Matc
     if (black) message = "A bola 8 caiu na saída e voltou à mesa. " + message;
     if (shots >= SHOT_LIMIT) { winner = "draw"; message = "Limite de 60 tacadas. A mesa terminou empatada."; }
   }
-  if (capture) replay.frames.push(frame(balls), after);
+  if (capture) {
+    const settled = frame(balls);
+    // The last fixed-time bucket is padded with the settled state when contact ended
+    // between samples. Last frame after that is the rule-state (e.g. a spotted cue).
+    replay.frames.push(settled);
+    replay.frames.push(after);
+    replay.events?.sort((a, b) => a.timeMs - b.timeMs);
+  }
   return { match: { balls: after, turn, winner, shots, message }, replay };
 }
 
@@ -201,17 +347,12 @@ function pathFree(a: Point, b: Point, balls: Ball[], excludeA: number, excludeB:
   });
 }
 
-function rayLength(cue: Ball, dx: number, dy: number) {
-  const tx = dx > 0 ? (TABLE_W - RADIUS - cue.x) / dx : dx < 0 ? (RADIUS - cue.x) / dx : Infinity;
-  const ty = dy > 0 ? (TABLE_H - RADIUS - cue.y) / dy : dy < 0 ? (RADIUS - cue.y) / dy : Infinity;
-  return Math.max(0, Math.min(tx, ty));
-}
-
 export function aimGuide(game: Match, angle: number): Point | null {
   const cue = game.balls.find(ball => ball.id === 0);
   if (!cue || !Number.isFinite(angle)) return null;
   const dx = Math.cos(angle), dy = Math.sin(angle);
-  let t = rayLength(cue, dx, dy);
+  const hit = tableImpact({ ...cue, vx: dx, vy: dy }, TABLE_W + TABLE_H);
+  let t = hit?.time ?? TABLE_W + TABLE_H;
   for (const ball of game.balls) {
     if (!ball.id) continue;
     const bx = ball.x - cue.x, by = ball.y - cue.y;
@@ -226,7 +367,7 @@ type Candidate = Shot & { rank: number };
 function bankPoint(from: Ball, pocket: Point, vertical: boolean, line: number): Point | null {
   const a = vertical ? from.x : from.y, b = vertical ? pocket.x : pocket.y;
   if ((a - line) * (b - line) <= 0 || Math.abs(b - line) < 4) return null;
-  const t = (line - a) / (2 * line - b - a);
+  const t = (line - a) / (line - (b - line) / RAIL - a);
   if (t <= 0 || t >= 1) return null;
   const u = vertical ? from.y + (pocket.y - from.y) * t : from.x + (pocket.x - from.x) * t;
   if (u < 41 || u > (vertical ? TABLE_H : TABLE_W) - 41 || (!vertical && Math.abs(u - TABLE_W / 2) < 35)) return null;
@@ -244,11 +385,20 @@ function potCandidate(cue: Ball, ball: Ball, pocket: Point, balls: Ball[], bank?
   const cut = aim.x * to.x + aim.y * to.y;
   if (cut < (bank ? 0.48 : 0.26)) return null;
   const travel = to.d + (bank ? Math.sqrt(dist2(bank, pocket)) * 1.3 : 0);
-  const required = Math.sqrt(0.17 * (aim.d + travel / (cut * cut)) + 11) / MAX_SPEED;
-  if (required > 1.18) return null;
+  const slowDistance = travel + 22;
+  let needed = 0, maximum = MAX_SPEED * cut;
+  const stoppingDistance = (v: number) => (v - DRAG / ROLL * Math.log1p(v * ROLL / DRAG)) / ROLL;
+  if (stoppingDistance(maximum) < slowDistance) return null;
+  for (let i = 0; i < 10; i++) {
+    const mid = (needed + maximum) / 2;
+    if (stoppingDistance(mid) < slowDistance) needed = mid; else maximum = mid;
+  }
+  const requiredSpeed = (needed + maximum) / 2 / (0.975 * cut) + DRAG * aim.d / Math.max(180, needed / cut) + ROLL * aim.d * 0.95;
+  const required = Math.pow(requiredSpeed / MAX_SPEED, 1 / 1.23);
+  if (required > 1.23) return null;
   return {
     angle: Math.atan2(aim.y, aim.x),
-    power: Math.max(0.29, Math.min(1, required * 1.09)),
+    power: Math.max(0.24, Math.min(1, required * 1.07)),
     rank: 160 * cut - aim.d * 0.024 - travel * 0.041 - (bank ? 35 : 0),
   };
 }
@@ -257,7 +407,7 @@ export function chooseBotShot(game: Match): Shot {
   const cue = game.balls.find(b => b.id === 0);
   if (!cue || game.winner) return { angle: 0, power: 0.55 };
   const legal = game.balls.filter(b => target(game, b.id));
-  if (game.shots === 0) return { angle: Math.atan2(225 - cue.y, 600 - cue.x), power: 1 };
+  if (game.shots === 0) return { angle: Math.atan2(TABLE_H / 2 - cue.y, FOOT_SPOT - cue.x), power: 1 };
 
   const planned: Candidate[] = [];
   const banks: [boolean, number][] = [[true, RADIUS], [true, TABLE_W - RADIUS], [false, RADIUS], [false, TABLE_H - RADIUS]];

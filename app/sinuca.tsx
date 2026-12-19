@@ -3,13 +3,14 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent } from "react";
 import { AudioLines, CircleHelp, Crosshair, Medal, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import { aimGuide, chooseBotShot, newMatch, playShot, POCKETS, RADIUS, TABLE_H, TABLE_W } from "./sinuca-engine";
-import type { Ball, Match, Replay, Shot } from "./sinuca-engine";
+import type { Ball, Match, Replay, ReplayEvent, Shot } from "./sinuca-engine";
 import { LEGACY_ENTRY, minStake, maxStake, poolPayout } from "./sinuca-stakes";
 import "./sinuca.css";
 
 type ServerGame = { entry?: number; id: string; revision: number; match: Match; payout: number };
 type Reply = { game: ServerGame | null; balance: number; replay?: Replay; error?: string };
 type Effect = { ball:Ball; x: number; y: number; id: number; serial: number };
+const SINK_MS = 205;
 class PoolConflict extends Error {}
 const COLORS = ["#f9f1d9","#ecc33a","#4871d1","#cf463b","#984cad","#f48b30","#309261","#822a37","#141823","#ecc33a","#4871d1","#cf463b","#984cad","#f48b30","#309261","#822a37"];
 const amount = (value: number) => "US$ " + value.toLocaleString("pt-BR");
@@ -63,7 +64,7 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
   const [power,setPower] = useState(.95);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
-  const [pose,setPose] = useState<{shot:Shot;offset:number;side:"player"|"bot"}|null>(null);
+  const [pose,setPose] = useState<{shot:Shot;offset:number;side:"player"|"bot";origin?:Ball}|null>(null);
   const [visible,setVisible] = useState<Ball[]|null>(null);
   const [effects,setEffects] = useState<Effect[]>([]);
   const [sound,setSound] = useState(false);
@@ -89,7 +90,8 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
   const muted = !sound;
   const aim = pose?.shot.angle ?? angle;
   const guide = canAim ? aimGuide(game, angle) : null;
-  const cueVisible = white && (canAim || !!pose);
+  const cueOrigin = pose?.origin ?? white;
+  const cueVisible = cueOrigin && (canAim || !!pose);
   useEffect(()=>{onBalanceRef.current=onBalance;},[onBalance]);
   useEffect(()=>{
     live.current=true;
@@ -125,19 +127,23 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
       try { audio.current ??= new AudioContext(); void audio.current.resume().catch(()=>{}); } catch { /* audio optional */ }
     }
   }
-  const playSound = useCallback((kind:"cue"|"collision"|"pocket"|"win") => {
+  const playSound = useCallback((kind:"cue"|"collision"|"rail"|"pocket"|"win",strength=.62) => {
     const ctx = audio.current;
     if (!ctx || !soundRef.current || ctx.state !== "running") return;
-    const tune = kind === "cue" ? [224] : kind === "collision" ? [340] : kind === "pocket" ? [145,90] : [392,494,587];
+    const impact = clamp(strength, .04, 1);
+    const tune = kind === "cue" ? [184+impact*54, 420] : kind === "collision" ? [220+impact*120, 510] :
+      kind === "rail" ? [86+impact*36] : kind === "pocket" ? [133,83] : [392,494,587];
     tune.forEach((freq,index)=>{
       const osc=ctx.createOscillator(), gain=ctx.createGain();
-      const duration = kind === "win" ? .22 : kind === "pocket" ? .12 : .046;
-      const when = ctx.currentTime + index * (kind === "win" ? .086 : .032);
-      osc.type = kind === "win" ? "sine" : "triangle";
+      const duration = kind === "win" ? .22 : kind === "pocket" ? .109 : kind==="rail" ? .065 : index===0 ? .031 : .018;
+      const peak = kind === "collision" ? (.013 + impact*.06) : kind==="rail" ? (.016 + impact*.049) :
+        kind==="cue" ? (.027 + impact*.062) : kind==="pocket" ? .092 : .066;
+      const when = ctx.currentTime + index * (kind === "win" ? .086 : kind==="pocket" ? .034 : .0016);
+      osc.type = kind === "win" || kind==="rail" ? "sine" : "triangle";
       osc.frequency.setValueAtTime(freq,when);
       osc.frequency.exponentialRampToValueAtTime(freq*.61,when+duration);
       gain.gain.setValueAtTime(0.0001,when);
-      gain.gain.exponentialRampToValueAtTime(kind === "collision" ? .029 : .085,when+.007);
+      gain.gain.exponentialRampToValueAtTime(peak*(index===0||kind==="win"?1:.32),when+.0028);
       gain.gain.exponentialRampToValueAtTime(.0001,when+duration);
       osc.connect(gain); gain.connect(ctx.destination);
       osc.start(when); osc.stop(when+duration+.01);
@@ -150,11 +156,12 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
     setVisible(before);
     setEffects([]);
     if(reduce){
-      playSound("cue");
+      playSound("cue",replay.shot.power);
+      if(replay.potted.length)playSound("pocket");
       if(result.winner==="player")playSound("win");
       return;
     }
-    const duration=replay.side==="bot"?510:pulled?155:260;
+    const duration=replay.side==="bot"?440:pulled?105:232;
     const reach=8+replay.shot.power*48;
     const initial=pulled?reach:8;
     const start=performance.now();
@@ -171,48 +178,99 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
       stroke(start);
     });
     if (!live.current) return;
-    const frames = replay.frames.length ? replay.frames.slice(0,-1) : [before,result.balls];
-    const interval = Math.min(34,1850/Math.max(1,frames.length-1));
-    let from: number|undefined, last=0, pocketed=new Set<number>(), prior = before;
+    // The last engine frame is the settled match, which can include a ball
+    // re-spotted after a foul. Do not tween that position across the cloth.
+    const frames = replay.frames.length > 1 ? replay.frames.slice(0,-1) : [before];
+    const interval = replay.frameMs && replay.frameMs >= 8 && replay.frameMs <= 200
+      ? replay.frameMs : 32;
+    const events = replay.events;
+    const cueStart = before.find(ball=>ball.id===0);
+    const endMs = (frames.length-1)*interval;
+    const pottedIds = new Set(replay.potted);
+    const pocketEventByBall = new Map((events??[]).filter(event=>event.kind==="pocket").map(event=>[event.ballId,event]));
+    const pocketOf = (ball: Ball) => {
+      const event = pocketEventByBall.get(ball.id);
+      if(event?.pocket!==undefined && POCKETS[event.pocket]) return POCKETS[event.pocket];
+      return POCKETS.reduce((a,b)=>Math.hypot(b.x-ball.x,b.y-ball.y)<Math.hypot(a.x-ball.x,a.y-ball.y)?b:a);
+    };
+    const mouthFrom = (ball: Ball, t: number) => {
+      const pocket = pocketOf(ball);
+      return {...ball,x:ball.x+(pocket.x-ball.x)*.31*t,y:ball.y+(pocket.y-ball.y)*.31*t};
+    };
+    let from:number|undefined, last=0, eventIndex=0, lastDrop=-Infinity, followThrough=true;
+    let playedPocketWallTime=-Infinity;
+    const pocketed=new Set<number>();
     lastClack.current=-999;
     await new Promise<void>(resolve=>{
       visualWait.current=resolve;
       const tick=(now:number)=>{
         if(!live.current){visualWait.current=null;resolve();return;}
-        if(from===undefined){
-          from=now;
-          setPose(null);
-          playSound("cue");
-        }
-        const position=(now-from)/interval;
+        if(from===undefined){from=now;playSound("cue",replay.shot.power);}
+        const elapsed=now-from;
+        const position=elapsed/interval;
         const index=Math.min(frames.length-1,Math.floor(position));
         const base=frames[index];
         const next=frames[Math.min(index+1,frames.length-1)];
         const t=clamp(position-index,0,1);
-        const byId=new Map(next.map(ball=>[ball.id,ball]));
-        const smooth = base.map(ball=>{
-          const follow=byId.get(ball.id);
-          return follow ? {...ball,x:ball.x+(follow.x-ball.x)*t,y:ball.y+(follow.y-ball.y)*t} : ball;
-        });
-        if(index!==last) {
-          const current=new Set(base.map(ball=>ball.id));
-          const dropped=prior.filter(ball=>!current.has(ball.id) && !pocketed.has(ball.id));
-          if(dropped.length){
-            for(const ball of dropped) pocketed.add(ball.id);
-            playSound("pocket");
-            const flashes=dropped.map(ball=>{
-              const pocket=POCKETS.reduce((a,b)=>Math.hypot(b.x-ball.x,b.y-ball.y)<Math.hypot(a.x-ball.x,a.y-ball.y)?b:a);
-              return {ball,x:pocket.x,y:pocket.y,id:ball.id,serial:++seq.current};
-            });
-            setEffects(old=>[...old.slice(-14),...flashes]);
-          } else if(now-lastClack.current>78 && index<frames.length-1){
-            const touching = base.some((a,i)=>base.slice(i+1).some(b=>Math.hypot(a.x-b.x,a.y-b.y)<RADIUS*2.13 && (!prior.some(p=>p.id===a.id&&Math.hypot(p.x-a.x,p.y-a.y)<.3) || !prior.some(p=>p.id===b.id&&Math.hypot(p.x-b.x,p.y-b.y)<.3))));
-            if(touching){lastClack.current=now;playSound("collision");}
+
+        // Keep the cue at the strike point for the brief follow-through;
+        // anchoring it to the moving white ball makes it appear to chase.
+        if(followThrough && cueStart && elapsed<105){
+          const u=elapsed/105;
+          setPose({shot:replay.shot,side:replay.side,origin:cueStart,offset:-9*Math.sin(Math.PI*u)});
+        } else if(followThrough){followThrough=false;setPose(null);}
+
+        if(events) {
+          // After a background tab resumes, coalesce missed clicks rather than
+          // playing the whole rack as one burst at the resumed frame.
+          let clack:ReplayEvent|undefined, pocket:ReplayEvent|undefined;
+          while(eventIndex<events.length && events[eventIndex].timeMs<=elapsed){
+            const event=events[eventIndex++];
+            if(elapsed-event.timeMs>130)continue;
+            if(event.kind==="pocket")pocket=event;
+            else if(!clack||event.strength>clack.strength)clack=event;
           }
-          prior=base;last=index;
+          if(clack && now-lastClack.current>38){
+            lastClack.current=now;playSound(clack.kind==="rail"?"rail":"collision",clack.strength);
+          }
+          if(pocket && now-playedPocketWallTime>52){
+            playedPocketWallTime=now;playSound("pocket",pocket.strength);
+          }
         }
-        setVisible(smooth);
-        if(index===frames.length-1){visualWait.current=null;resolve();}else frame.current=requestAnimationFrame(tick);
+        if(index!==last) {
+          const flashes:Effect[]=[];
+          for(let k=last+1;k<=index;k++){
+            const after=new Set(frames[k].map(ball=>ball.id));
+            for(const ball of frames[k-1]){
+              if(after.has(ball.id)||!pottedIds.has(ball.id)||pocketed.has(ball.id))continue;
+              pocketed.add(ball.id);
+              const pocket=pocketOf(ball);
+              flashes.push({ball:mouthFrom(ball,1),x:pocket.x,y:pocket.y,id:ball.id,serial:++seq.current});
+            }
+          }
+          if(flashes.length){
+            lastDrop=elapsed;
+            if(!events)playSound("pocket");
+            setEffects(old=>[...old.slice(-14),...flashes]);
+          } else if(!events && now-lastClack.current>76 && index<frames.length-1){
+            const prior=frames[Math.max(0,index-1)];
+            const motion=new Map(prior.map(ball=>[ball.id,ball]));
+            const moved=(ball:Ball)=>{const previous=motion.get(ball.id);return previous && Math.hypot(previous.x-ball.x,previous.y-ball.y)>.65;};
+            const touching=base.some((a,i)=>base.slice(i+1).some(b=>Math.hypot(a.x-b.x,a.y-b.y)<RADIUS*2.12 && (moved(a)||moved(b))));
+            if(touching){lastClack.current=now;playSound("collision",.35);}
+          }
+          last=index;
+        }
+        const byId=new Map(next.map(ball=>[ball.id,ball]));
+        setVisible(base.map(ball=>{
+          const to=byId.get(ball.id);
+          if(!to) return pottedIds.has(ball.id) ? mouthFrom(ball,t) : ball;
+          if(to.x===ball.x&&to.y===ball.y) return ball;
+          return {...ball,x:ball.x+(to.x-ball.x)*t,y:ball.y+(to.y-ball.y)*t};
+        }));
+        if(elapsed>=Math.max(105,endMs,lastDrop+SINK_MS)){
+          visualWait.current=null;resolve();
+        }else frame.current=requestAnimationFrame(tick);
       };
       frame.current=requestAnimationFrame(tick);
     });
@@ -426,7 +484,7 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
             {POCKETS.map(({x,y},n)=><g key={n}><circle cx={x} cy={y} r={RADIUS*2.02} fill="#1d1718" stroke="#ab8550" strokeWidth={1.2}/><circle cx={x} cy={y} r={RADIUS*1.58} fill="#030a08"/><path d={`M ${x-RADIUS} ${y+RADIUS*.7} q ${RADIUS} ${RADIUS*.5} ${RADIUS*2} 0`} stroke="#293e33" opacity=".6" fill="none"/></g>)}
             <g clipPath={`url(#${id("tableClip")})`}>
               {white&&guide&&canAim&&<g><line x1={white.x} y1={white.y} x2={guide.x} y2={guide.y} stroke="#fff9dc" opacity=".78" vectorEffect="non-scaling-stroke" strokeWidth={1.65} strokeDasharray="5 5"/><circle cx={guide.x} cy={guide.y} r={RADIUS} stroke="#fff5cf" fill="#f5ffcf" fillOpacity=".06" strokeOpacity=".8" vectorEffect="non-scaling-stroke" strokeWidth={1.6}/></g>}
-              {cueVisible&&<g transform={`translate(${white.x} ${white.y}) rotate(${aim*180/Math.PI})`}><g transform={`translate(${-(pose?.offset??(8+48*(pull??0)))} 0)`}><path d={`M -184 -4 L ${-RADIUS} -1.4 L ${-RADIUS} 1.4 L -184 4Z`} fill={`url(#${id("cue")})`} stroke="#302015" strokeWidth=".8"/></g>
+              {cueVisible&&<g transform={`translate(${cueOrigin.x} ${cueOrigin.y}) rotate(${aim*180/Math.PI})`}><g transform={`translate(${-(pose?.offset??(8+48*(pull??0)))} 0)`}><path d={`M -184 -4 L ${-RADIUS} -1.4 L ${-RADIUS} 1.4 L -184 4Z`} fill={`url(#${id("cue")})`} stroke="#302015" strokeWidth=".8"/></g>
                 {canAim&&<g className="pool-grip" transform={`translate(${-handleDistance-48*(pull??0)} 0) scale(${1/scale})`}>
                   <circle r="23" fill="transparent"/>
                   <circle r="11" fill="#112822" stroke="#ffd592" strokeWidth="1.6"/>
@@ -434,7 +492,7 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
                 </g>}
               </g>}
               {balls.map(ball=><BallMark key={ball.id} ball={ball} ballGlow={id("light")}/>)}
-              {effects.map(fx=><g key={fx.serial} transform={`translate(${fx.x} ${fx.y})`}><g className="pool-drop" style={{"--dx":`${fx.ball.x-fx.x}px`,"--dy":`${fx.ball.y-fx.y}px`} as React.CSSProperties}><BallMark ball={{id:fx.id,x:0,y:0}} ballGlow={id("light")}/></g><circle className="pool-pocket-ring" r={RADIUS*2} stroke={fx.id===0?"#eae4d1":"#f8cb73"} strokeWidth={3} fill="none"/><circle className="pool-pocket-flare" r={RADIUS*2} fill="#ffdc89"/></g>)}
+              {effects.map(fx=><g key={fx.serial} transform={`translate(${fx.x} ${fx.y})`}><g className="pool-drop-glide" style={{"--dx":`${fx.ball.x-fx.x}px`,"--dy":`${fx.ball.y-fx.y}px`} as React.CSSProperties}><g className="pool-drop"><BallMark ball={{id:fx.id,x:0,y:0}} ballGlow={id("light")}/></g></g><circle className="pool-pocket-ring" r={RADIUS*2} stroke={fx.id===0?"#eae4d1":"#f8cb73"} strokeWidth={3} fill="none"/><circle className="pool-pocket-flare" r={RADIUS*2} fill="#ffdc89"/></g>)}
             </g>
           </svg>
           {mode==="challenge"&&!server&&<div className="pool-lid"><strong>Mesa de desafio</strong><span>Abra a partida para quebrar o triângulo.</span></div>}

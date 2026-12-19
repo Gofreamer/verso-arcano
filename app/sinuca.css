@@ -82,8 +82,10 @@
 .pool-entry input{width:100%;min-width:0;border:1px solid #726849;background:#101a15;color:#ffe4b4;border-radius:8px;padding:10px;font-size:16px}
 .pool-entry small[role=alert]{color:#ffbeab}
 .pool-stakes dl>div{flex-wrap:wrap}
-.pool-drop{animation:pool-drop .21s ease-in both;pointer-events:none}
-@keyframes pool-drop{from{transform:translate(var(--dx),var(--dy))}to{transform:scale(.15);opacity:0}}
+.pool-drop-glide{animation:pool-drop-glide .205s cubic-bezier(.24,.49,.44,1) both;pointer-events:none}
+.pool-drop{transform-origin:0 0;animation:pool-drop .205s ease-in both;pointer-events:none}
+@keyframes pool-drop-glide{from{transform:translate(var(--dx),var(--dy))}to{transform:translate(0,0)}}
+@keyframes pool-drop{0%,18%{transform:scale(1);opacity:1;filter:brightness(1)}65%{transform:scale(.73);opacity:.88;filter:brightness(.65)}100%{transform:scale(.22);opacity:0;filter:brightness(.35)}}
 @media(max-width:600px){
   .pool-page{padding-inline:6px}
   .pool-arena{padding:6px}
