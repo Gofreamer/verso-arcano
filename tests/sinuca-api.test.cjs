@@ -85,3 +85,14 @@ test("draw returns the original maximum entry", async () => {
   assert.equal(rows.get(game).value.match.winner,"draw");
   assert.equal(balance(),500000);
 });
+
+test("shared wallet preserves a half credit left by blackjack", async () => {
+  put(wallet, {balance: 2500.5, revision: 0});
+  const cmd=start(1000);
+  assert.equal((await post(cmd)).status,200);
+  assert.equal(balance(),1500.5);
+  const active=rows.get(game).value;
+  put(game,{...active,match:{...active.match,shots:59}});
+  assert.equal((await post({action:"shot",id:cmd.id,revision:0,angle:Math.PI,power:.12})).status,200);
+  assert.equal(balance(),2500.5);
+});

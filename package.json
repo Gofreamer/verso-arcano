@@ -10,7 +10,8 @@
     "build:cloudflare": "opennextjs-cloudflare build",
     "deploy:cloudflare": "opennextjs-cloudflare deploy",
     "preview:cloudflare": "opennextjs-cloudflare preview",
-    "test:sinuca": "node --import tsx --test tests/sinuca-engine.test.ts tests/sinuca-api.test.cjs"
+    "test:sinuca": "node --import tsx --test tests/sinuca-engine.test.ts tests/sinuca-api.test.cjs",
+    "test:blackjack": "node --import tsx --test tests/blackjack.test.ts tests/blackjack-api.test.cjs"
   },
   "engines": {
     "node": ">=22"
