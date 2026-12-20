@@ -260,3 +260,59 @@ test("Infernal wins a majority against Especialista across seeded matches with a
   }
   assert.ok(wins>=24,"Infernal wins: "+wins);
 });
+
+test("bank preview agrees with the real cushion's damped oblique reflection", () => {
+  const cue = { id: 0, x: 150, y: 120 };
+  const ready = game([cue, { id: 8, x: 750, y: 380 }]);
+  const angle = Math.atan2(-109, 100);
+  const guide = aimGuide(ready, angle)!;
+  assert.ok(Math.abs(guide.x - 250) < .001);
+  assert.ok(Math.abs(guide.y - 11) < .001);
+  assert.ok(guide.bank);
+  const outSlope = .82 * 109 / 100;
+  assert.ok(Math.abs(guide.bank.x - (250 + (TABLE_H - 2 * RADIUS) / outSlope)) < .001);
+  assert.ok(Math.abs(guide.bank.y - (TABLE_H - RADIUS)) < .001);
+
+  const replay = playShot(ready, { angle, power: .72 }).replay;
+  const moving = replay.frames.map(frame => frame.find(v => v.id === 0)!);
+  const after = moving.find(v => v && v.x > 380 && v.y > 40);
+  assert.ok(after);
+  assert.ok(Math.abs(after.y - (guide.y + (after.x - guide.x) * outSlope)) < 3);
+});
+
+test("bank preview stops at first reflected ball and keeps direct hits unchanged", () => {
+  const cue = { id: 0, x: 150, y: 120 };
+  const angle = Math.atan2(-109, 100);
+  const onBank = { id: 1, x: 450, y: RADIUS + 200 * .82 * 109 / 100 };
+  const ready = game([cue, onBank, { id: 8, x: 750, y: 380 }]);
+  const guide = aimGuide(ready, angle)!;
+  assert.equal(guide.target, undefined);
+  assert.ok(guide.bank);
+  assert.ok(guide.bank.x < onBank.x);
+  assert.ok(Math.abs(Math.hypot(guide.bank.x - onBank.x, guide.bank.y - onBank.y) - 2 * RADIUS) < .001);
+  const outcome = playShot(ready, { angle, power: .72 }, false);
+  assert.doesNotMatch(outcome.match.message, /primeiro contato inválido/);
+
+  const direct = aimGuide(game([white, nearTop(1)]), -Math.PI / 2)!;
+  assert.equal(direct.target?.id, 1);
+  assert.equal(direct.bank, undefined);
+  assert.equal(direct.y, 120 + 2 * RADIUS);
+});
+
+test("bank preview reaches a side pocket shelf but never predicts a bounce off an opening", () => {
+  const cue = { id: 0, x: 600, y: 280 };
+  const blank = game([cue, { id: 8, x: 750, y: 380 }]);
+  const angle = Math.atan2(-275, 289 + 439 / .82);
+  const guide = aimGuide(blank, angle)!;
+  assert.ok(guide.bank);
+  assert.ok(Math.abs(guide.x - (TABLE_W - RADIUS)) < .001);
+  assert.ok(Math.abs(guide.bank.x - TABLE_W / 2) < .001);
+  assert.ok(Math.abs(guide.bank.y - 5) < .001);
+  assert.ok(playShot(blank, { angle, power: .8 }, false).replay.potted.includes(0));
+
+  const middle = game([white]);
+  for (const point of [[450, 0], [428, 11], [11, 11], [24, 11], [11, TABLE_H - 21]]) {
+    const first = aimGuide(middle, Math.atan2(point[1] - white.y, point[0] - white.x));
+    assert.ok(first && !first.bank, `unexpected bank while aiming at ${point}`);
+  }
+});
