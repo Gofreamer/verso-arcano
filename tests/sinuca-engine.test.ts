@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { aimGuide, chooseBotShot, newMatch, playShot, POCKETS, RADIUS, TABLE_H, TABLE_W, type Ball, type Match } from "../app/sinuca-engine";
+import { aimGuide, chooseBotShot, groupFor, newMatch, playShot, POCKETS, RADIUS, TABLE_H, TABLE_W, type Ball, type Match } from "../app/sinuca-engine";
 
 const game = (balls: Ball[], overrides: Partial<Match> = {}): Match => ({
   balls, turn: "player", winner: null, shots: 2, message: "", ...overrides,
@@ -211,7 +211,9 @@ test("Especialista and its default preserve the previous production choices", ()
     {seed: 19, angle: -1.203474284000372, power: 0.4989956907194696},
   ];
   for (const {seed,angle,power} of cases) {
-    const table = playShot(newMatch(seed), {angle:seed/1000 - .006,power:1},false).match;
+    const rack = newMatch(seed);
+    delete rack.playerGroup; // Saved before open-table rules, retaining player solids.
+    const table = playShot(rack, {angle:seed/1000 - .006,power:1},false).match;
     table.turn = "bot";
     const chosen = chooseBotShot(table,"especialista");
     assert.deepEqual(chosen,chooseBotShot(table));
@@ -314,5 +316,89 @@ test("bank preview reaches a side pocket shelf but never predicts a bounce off a
   for (const point of [[450, 0], [428, 11], [11, 11], [24, 11], [11, TABLE_H - 21]]) {
     const first = aimGuide(middle, Math.atan2(point[1] - white.y, point[0] - white.x));
     assert.ok(first && !first.bank, `unexpected bank while aiming at ${point}`);
+  }
+});
+
+test("the break keeps the table open and a legal pot of either color keeps the turn", () => {
+  assert.equal(newMatch().playerGroup, null);
+  assert.equal(groupFor(newMatch(), "player"), null);
+  for (const id of [1, 9]) {
+    const ready = game([white, nearTop(id), away(8)], {playerGroup: null, shots: 0});
+    const result = playShot(ready, up, false);
+    assert.deepEqual(result.replay.potted, [id]);
+    assert.equal(result.match.turn, "player");
+    assert.equal(result.match.playerGroup, null);
+    assert.match(result.match.message, /segue aberta/);
+  }
+});
+
+test("the first legal post-break pot assigns its color to the shooter on either side", () => {
+  for (const side of ["player", "bot"] as const) for (const id of [1, 9]) {
+    const ready = game([white, nearTop(id), away(8)], {playerGroup: null, turn: side});
+    const result = playShot(ready, up);
+    assert.equal(result.match.turn, side);
+    assert.equal(groupFor(result.match, side), id === 1 ? "solids" : "stripes");
+    assert.equal(groupFor(result.match, side === "player" ? "bot" : "player"), id === 1 ? "stripes" : "solids");
+    assert.deepEqual(result.replay.potted, [id]);
+    assert.equal(ready.playerGroup, null);
+    assert.deepEqual(result.match, playShot(ready, up, false).match);
+  }
+});
+
+test("two colors in one shot select the first actual pot, not the ball array's order", () => {
+  const balls = [
+    {id:0,x:404.15146462619305,y:147.34282464487478},
+    {id:1,x:463.24831261485815,y:43.60813682433218},
+    {id:9,x:452.48927991092205,y:74.96873777825385},
+    {id:8,x:750,y:340},
+  ];
+  const shot = {angle:-1.1023685615308212,power:0.46285486362874506};
+  for (const order of [balls, [balls[0], balls[2], balls[1], balls[3]]]) {
+    const result = playShot(game(order, {playerGroup: null, turn: "bot"}), shot);
+    assert.deepEqual(result.replay.potted, [1, 9]);
+    assert.equal(result.match.playerGroup, "stripes");
+    assert.equal(result.match.turn, "bot");
+  }
+});
+
+test("an open-table scratch never assigns a group; the early black does not assign one either", () => {
+  const scratch = playShot(game([white, away(1), away(8)], {playerGroup: null}), up);
+  assert.deepEqual(scratch.replay.potted, [0]);
+  assert.equal(scratch.match.playerGroup, null);
+  assert.equal(scratch.match.turn, "bot");
+  const early = playShot(game([white, nearTop(8), away(1)], {playerGroup: null}), up);
+  assert.deepEqual(early.replay.potted, [8]);
+  assert.equal(early.match.playerGroup, null);
+  assert.equal(early.match.winner, "bot");
+  const last = playShot(game([white, nearTop(8)], {playerGroup: null}), up);
+  assert.equal(last.match.playerGroup, null);
+  assert.equal(last.match.winner, "player");
+});
+
+test("inverted groups determine first-contact fouls and eligibility for the 8", () => {
+  const reversed = {playerGroup: "stripes"} as const;
+  const foul = playShot(game([white, nearTop(1), away(9), {id:8,x:650,y:250}], reversed), up);
+  assert.match(foul.match.message, /^Falta: primeiro contato/);
+  const early = playShot(game([white, nearTop(8), away(9)], reversed), up);
+  assert.equal(early.match.winner, "bot");
+  const clear = playShot(game([white, nearTop(8), away(1)], reversed), up);
+  assert.equal(clear.match.winner, "player");
+  const legacy = playShot(game([white, nearTop(1), away(8)]), up);
+  assert.equal(legacy.match.turn, "player");
+  assert.equal(legacy.match.playerGroup, undefined);
+  assert.equal(groupFor(legacy.match, "player"), "solids");
+});
+
+test("every bot tier can claim solids on an open table and play its actual group thereafter", () => {
+  for (const difficulty of ["noobinho", "especialista", "infernal"] as const) {
+    for (const playerGroup of [null, "stripes", "solids"] as const) {
+      const id = playerGroup === "solids" ? 9 : 1;
+      const ready = game([{id:0,x:450,y:220}, {id,x:450,y:90}, {id:8,x:750,y:330}],
+        {playerGroup, turn:"bot"});
+      const result = playShot(ready, chooseBotShot(ready, difficulty), false);
+      assert.deepEqual(result.replay.potted, [id], difficulty);
+      assert.equal(result.match.turn, "bot");
+      assert.equal(groupFor(result.match, "bot"), id === 1 ? "solids" : "stripes");
+    }
   }
 });

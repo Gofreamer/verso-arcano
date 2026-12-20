@@ -9,8 +9,9 @@ export const POCKETS: { x: number; y: number }[] = [
 export type Ball = { id: number; x: number; y: number };
 export type Shot = { angle: number; power: number };
 export type Side = "player" | "bot";
+export type BallGroup = "solids" | "stripes";
 export type BotDifficulty = "noobinho" | "especialista" | "infernal";
-export type Match = { balls: Ball[]; turn: Side; winner: Side | "draw" | null; shots: number; message: string };
+export type Match = { balls: Ball[]; turn: Side; winner: Side | "draw" | null; shots: number; message: string; playerGroup?: BallGroup | null };
 export type Frame = Ball[];
 export type Replay = { side: Side; shot: Shot; frames: Frame[]; times: number[]; potted: number[] };
 
@@ -35,12 +36,22 @@ const STOP = 1;
 const SHOT_LIMIT = 60;
 const FRAME_STEP = 3;
 const other = (side: Side): Side => side === "player" ? "bot" : "player";
-const belongs = (id: number, side: Side) => side === "player" ? id >= 1 && id <= 7 : id >= 9 && id <= 15;
+const groupOf = (id: number): BallGroup | null => id >= 1 && id <= 7 ? "solids" : id >= 9 && id <= 15 ? "stripes" : null;
+const oppositeGroup = (group: BallGroup): BallGroup => group === "solids" ? "stripes" : "solids";
+export function groupFor(game: Match, side: Side): BallGroup | null {
+  // Old persisted matches did not store a group. Keep their original sides.
+  const player = game.playerGroup === undefined ? "solids" : game.playerGroup;
+  return player === null || side === "player" ? player : oppositeGroup(player);
+}
+const belongs = (id: number, group: BallGroup | null) => group !== null && groupOf(id) === group;
 const label = (side: Side) => side === "player" ? "Você" : "O Mestre";
 const rounded = (v: number) => Math.round(v * 100) / 100;
 const dist2 = (a: Point, b: Point) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
-const isClear = (balls: Ball[], side: Side) => !balls.some(ball => belongs(ball.id, side));
-const target = (game: Match, id: number) => isClear(game.balls, game.turn) ? id === 8 : belongs(id, game.turn);
+const isClear = (balls: Ball[], group: BallGroup | null) => !balls.some(ball => group === null ? groupOf(ball.id) !== null : belongs(ball.id, group));
+function target(game: Match, id: number, side = game.turn) {
+  const group = groupFor(game, side);
+  return isClear(game.balls, group) ? id === 8 : group === null ? groupOf(id) !== null : belongs(id, group);
+}
 const valid = (s: Shot) => Number.isFinite(s.angle) && Number.isFinite(s.power) && s.power >= 0.12 && s.power <= 1;
 
 function generator(seed: number) {
@@ -71,7 +82,7 @@ export function newMatch(seed = 104729): Match {
       balls.push({ id, x: rounded(600 + row * spacing * Math.sqrt(3) / 2), y: rounded(225 + (col - row / 2) * spacing) });
     }
   }
-  return { balls, turn: "player", winner: null, shots: 0, message: "Você abre a mesa. Joga de lisas; o Mestre joga de listradas." };
+  return { balls, turn: "player", winner: null, shots: 0, playerGroup: null, message: "Mesa aberta. Você dá a saída; a primeira bola legal depois da saída define os grupos." };
 }
 
 const frame = (balls: Ball[]): Ball[] => balls.map(({ id, x, y }) => ({ id, x: rounded(x), y: rounded(y) }));
@@ -125,10 +136,23 @@ function cushion(b: Motion, horizontal: boolean) {
   return true;
 }
 
-function falls(b: Motion) {
+function falls(b: Point) {
   const y=Math.min(b.y,TABLE_H-b.y);
   const x=Math.min(b.x,TABLE_W-b.x);
   return x*x+y*y < CORNER_DROP ** 2 || (y<SIDE_DROP_DEPTH && Math.abs(b.x-TABLE_W/2)<SIDE_DROP_HALF);
+}
+
+// Rank balls that fall in a single physics substep by crossing time, not
+// the rack array's order. Short substeps make interpolation adequate here.
+function dropFraction(from: Point, to: Point): number {
+  if (falls(from)) return 0;
+  let lo = 0, hi = 1;
+  for (let n = 0; n < 12; n++) {
+    const mid = (lo + hi) / 2;
+    if (falls({ x: from.x + (to.x-from.x)*mid, y: from.y + (to.y-from.y)*mid })) hi = mid;
+    else lo = mid;
+  }
+  return hi;
 }
 
 // Equal masses exchange normal momentum. Reconstruct the contact normal
@@ -166,6 +190,9 @@ export function playShot(game: Match, shot: Shot, capture = true): { match: Matc
   cue.vx = Math.cos(shot.angle)*speed;
   cue.vy = Math.sin(shot.angle)*speed;
   const potted = replay.potted;
+  const group = groupFor(game, game.turn);
+  // Only post-break open tables need substep resolution for simultaneous pots.
+  const previous = group === null && game.shots > 0 ? balls.map(b => ({ x: b.x, y: b.y })) : null;
   let first: number | undefined;
   let railAfter = false;
   let elapsed = 0;
@@ -184,7 +211,9 @@ export function playShot(game: Match, shot: Shot, capture = true): { match: Matc
     for(let sub=0;sub<count;sub++){
       elapsed+=dt;
       let hit=false;
-      for(const b of balls){
+      for(let i=0;i<balls.length;i++){
+        const b = balls[i];
+        if (previous) { previous[i].x = b.x; previous[i].y = b.y; }
         if(!b.vx&&!b.vy)continue;
         const v=Math.sqrt(b.vx*b.vx+b.vy*b.vy);
         const next=Math.max(0,v-(DRAG+ROLL*v)*dt);
@@ -216,14 +245,21 @@ export function playShot(game: Match, shot: Shot, capture = true): { match: Matc
         if(!changed)break;
       }
       fastest=0;
+      const potStart = potted.length;
+      let simultaneous: { id: number; fraction: number }[] | undefined;
       for(let n=balls.length-1;n>=0;n--){
         const b=balls[n];
         if(falls(b)){
           record();
           potted.push(b.id);
+          if (previous) (simultaneous ??= []).push({ id: b.id, fraction: dropFraction(previous[n], b) });
           balls.splice(n,1);
           hit=true;
         }else fastest=Math.max(fastest,b.vx*b.vx+b.vy*b.vy);
+      }
+      if (simultaneous && simultaneous.length > 1) {
+        simultaneous.sort((a,b) => a.fraction-b.fraction || a.id-b.id);
+        for (let i = 0; i < simultaneous.length; i++) potted[potStart+i] = simultaneous[i].id;
       }
       fastest=Math.sqrt(fastest);
       if(hit || (sub===count-1 && tick%FRAME_STEP===0))record();
@@ -239,8 +275,9 @@ export function playShot(game: Match, shot: Shot, capture = true): { match: Matc
   let winner: Match["winner"] = null;
   let turn = other(game.turn);
   let message: string;
+  let playerGroup = game.playerGroup;
   if (black && game.shots > 0) {
-    winner = !foul && isClear(game.balls, game.turn) ? game.turn : other(game.turn);
+    winner = !foul && isClear(game.balls, group) ? game.turn : other(game.turn);
     message = winner === game.turn ? label(winner) + " encaçapou a bola 8 e venceu!" : "A bola 8 caiu numa tacada irregular. " + label(winner) + " venceu a mesa.";
   } else {
     if (black) after.push(spot(after, 8, 600));
@@ -249,18 +286,29 @@ export function playShot(game: Match, shot: Shot, capture = true): { match: Matc
       if (i >= 0) after.splice(i, 1);
       after.unshift(spot(after, 0, 198));
       message = (scratch ? "A branca caiu." : !firstLegal ? "Falta: primeiro contato inválido." : "Falta: nenhuma bola caiu ou tocou a tabela.") + " Branca reposta; vez do adversário.";
-    } else if (potted.some(id => belongs(id, game.turn))) {
-      turn = game.turn;
-      message = label(game.turn) + " encaçapou bola do próprio grupo e continua.";
     } else {
-      message = "Mudou a vez: " + (turn === "player" ? "você joga." : "o Mestre joga.");
+      const firstGroup = potted.map(groupOf).find(g => g !== null);
+      if (group === null && firstGroup) {
+        turn = game.turn;
+        if (game.shots > 0) {
+          playerGroup = game.turn === "player" ? firstGroup : oppositeGroup(firstGroup);
+          message = label(game.turn) + " ficou com " + (firstGroup === "solids" ? "as lisas" : "as listradas") + " e continua.";
+        } else {
+          message = label(game.turn) + " encaçapou na saída e continua. A mesa segue aberta.";
+        }
+      } else if (potted.some(id => belongs(id, group))) {
+        turn = game.turn;
+        message = label(game.turn) + " encaçapou bola do próprio grupo e continua.";
+      } else {
+        message = "Mudou a vez: " + (turn === "player" ? "você joga." : "o Mestre joga.");
+      }
     }
     if (black) message = "A bola 8 caiu na saída e voltou à mesa. " + message;
     if (shots >= SHOT_LIMIT) { winner = "draw"; message = "Limite de 60 tacadas. A mesa terminou empatada."; }
   }
   record();
   if (capture) replay.frames.push(after); // Rule-based spotting is outside the timed motion.
-  return { match: { balls: after, turn, winner, shots, message }, replay };
+  return { match: { balls: after, turn, winner, shots, message, ...(playerGroup === undefined ? {} : { playerGroup }) }, replay };
 }
 
 function unit(a: Point, b: Point) {
@@ -439,11 +487,11 @@ function chooseSpecialistShot(game: Match): Shot {
     const { match, replay } = playShot(game, shot, false);
     if (match.winner === game.turn) return shot;
     const foul = match.message.startsWith("Falta") || replay.potted.includes(0);
-    const own = replay.potted.filter(id => belongs(id, game.turn)).length;
-    const opposing = replay.potted.filter(id => belongs(id, other(game.turn))).length;
+    const own = usefulPots(replay.potted, match, game.turn);
+    const opposing = rivalPots(replay.potted, match, game.turn);
     let result = match.winner === other(game.turn) ? -10000 : own * 100 - opposing * 23 - (foul ? 90 : 0);
     const nextCue = match.balls.find(b => b.id === 0);
-    const nextTargets = match.balls.filter(b => match.turn === game.turn ? target(match, b.id) : belongs(b.id, game.turn));
+    const nextTargets = match.balls.filter(b => match.turn === game.turn ? target(match, b.id) : belongs(b.id, groupFor(match, game.turn)));
     if (nextCue && nextTargets.length && !foul) {
       const nearest = Math.min(...nextTargets.map(b => dist2(nextCue, b)));
       result += 7 - Math.min(7, nearest / 52000);
@@ -457,10 +505,13 @@ function chooseSpecialistShot(game: Match): Shot {
 // Difficulty changes the bot's decisions only. All resulting shots use playShot.
 const CUSHIONS: [boolean, number][] = [[true, RADIUS], [true, TABLE_W - RADIUS], [false, RADIUS], [false, TABLE_H - RADIUS]];
 const clampPower = (p: number) => Math.min(1, Math.max(0.12, p));
-const legalBalls = (game: Match) => {
-  const clear = isClear(game.balls, game.turn);
-  return game.balls.filter(b => clear ? b.id === 8 : belongs(b.id, game.turn));
+const legalBalls = (game: Match) => game.balls.filter(b => target(game, b.id));
+const usefulPots = (potted: number[], result: Match, side: Side) => {
+  const group = groupFor(result, side);
+  return potted.filter(id => group === null ? groupOf(id) !== null : belongs(id, group)).length;
 };
+const rivalPots = (potted: number[], result: Match, side: Side) =>
+  potted.filter(id => belongs(id, groupFor(result, other(side)))).length;
 
 function boardSeed(game: Match) {
   let h = Math.imul(game.shots + 1, 0x9e3779b1);
@@ -589,8 +640,8 @@ function chooseEliteShot(game: Match, cue: Ball): Shot {
     if (match.winner === game.turn) return shot;
     const lost = match.winner === other(game.turn);
     const foul = /^Falta|^A branca caiu/.test(match.message) || replay.potted.includes(0);
-    const own = replay.potted.filter(id => belongs(id,game.turn)).length;
-    const opposing = replay.potted.filter(id => belongs(id,other(game.turn))).length;
+    const own = usefulPots(replay.potted, match, game.turn);
+    const opposing = rivalPots(replay.potted, match, game.turn);
     const stays = match.turn === game.turn;
     let score = lost ? -1e6 : match.winner === "draw" ? 50 :
       own * 290 - opposing * 86 - (foul ? 340 : 0) + (stays ? 100 : 0);

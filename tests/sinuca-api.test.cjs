@@ -63,7 +63,8 @@ test("concurrent start, retry, abandonment and delayed duplicate", async () => {
 for(const entry of [undefined,500000]) {
   test("single payout from stored entry " + (entry ?? "legacy"), async () => {
     const {id}=start(entry);
-    const match={...newMatch(72),shots:2,balls:[{id:0,x:450,y:250},{id:8,x:450,y:120}]};
+    const match={...newMatch(72),shots:2,playerGroup:"solids",balls:[{id:0,x:450,y:250},{id:8,x:450,y:120}]};
+    if (entry === undefined) delete match.playerGroup; // genuinely old stored row
     put(game,{id,match,revision:2,payout:0,...(entry?{entry}:{})});
     assert.equal((await (await GET()).json()).game.difficulty,"especialista");
     const shot={action:"shot",id,revision:2,angle:-Math.PI/2,power:.46};
@@ -131,7 +132,7 @@ test("mode locked when opening a challenge and no client override during turns",
 for (const [difficulty, multiplier, entry] of [["noobinho",3,3_000],["especialista",3,500_000],["infernal",9,712_345]]) {
   test(`wins in ${difficulty} return ${multiplier} times the stake once`, async () => {
     const {id}=start(entry);
-    const match={...newMatch(72),shots:2,balls:[{id:0,x:450,y:250},{id:8,x:450,y:120}]};
+    const match={...newMatch(72),shots:2,playerGroup:"solids",balls:[{id:0,x:450,y:250},{id:8,x:450,y:120}]};
     put(game,{id,match,revision:2,payout:0,entry,difficulty});
     assert.equal((await (await GET()).json()).game.difficulty,difficulty);
     const shot={action:"shot",id,revision:2,angle:-Math.PI/2,power:.46};
@@ -168,4 +169,38 @@ test("the server uses the stored difficulty to play the bot turn", async () => {
     assert.equal(reply.game.difficulty, difficulty);
     assert.deepEqual(reply.replay.shot, chooseBotShot(match,difficulty));
   }
+});
+
+test("server stores an open rack and persists the shooter's group after the first legal pot", async () => {
+  const next=start(1000);
+  const opened = await (await post(next)).json();
+  assert.equal(opened.game.match.playerGroup,null);
+  const cue={id:0,x:450,y:250}, stripes={id:11,x:450,y:120};
+  const active=rows.get(game).value;
+  put(game,{...active,revision:3,match:{
+    ...active.match,shots:3,turn:"player",balls:[cue,stripes,{id:1,x:760,y:275},{id:8,x:625,y:348}]
+  }});
+  const shot={action:"shot",id:next.id,revision:3,angle:-Math.PI/2,power:.46};
+  assert.equal((await post({...shot,playerGroup:"solids"})).status,400);
+  const result=await (await post(shot)).json();
+  assert.deepEqual(result.replay.potted,[11]);
+  assert.equal(result.game.match.playerGroup,"stripes");
+  assert.equal(result.game.match.turn,"player");
+  assert.equal((await (await GET()).json()).game.match.playerGroup,"stripes");
+  assert.equal(balance(),499_000);
+});
+
+test("in an open challenge a ball potted by the bot gives the human the opposite group", async () => {
+  const next=start(1000);
+  assert.equal((await post(next)).status,200);
+  const active=rows.get(game).value;
+  put(game,{...active,revision:3,match:{
+    ...active.match,shots:3,turn:"bot",
+    balls:[{id:0,x:450,y:250},{id:1,x:450,y:120},{id:11,x:795,y:279},{id:8,x:625,y:348}]
+  }});
+  const result=await (await post({action:"bot",id:next.id,revision:3})).json();
+  assert.deepEqual(result.replay.potted,[1]);
+  assert.equal(result.game.match.playerGroup,"stripes");
+  assert.equal(result.game.match.turn,"bot");
+  assert.equal(balance(),499_000);
 });

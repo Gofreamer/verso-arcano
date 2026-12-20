@@ -163,3 +163,8 @@
 .pool-bank-guide{pointer-events:none;stroke:#ffd282}
 .pool-bank-guide line{stroke-width:2;stroke-dasharray:5 5;stroke-linecap:round}
 .pool-bank-guide circle{fill:#ffe3ad;fill-opacity:.12;stroke-width:1.55}
+
+.pool-group-score{display:grid;gap:4px}
+.pool-group-score>span{color:#d8e2d4;font-size:clamp(.61rem,1.9vw,.75rem);font-weight:750;font-variant-numeric:tabular-nums}
+.pool-center-score .pool-open-table{display:block;color:#ffdc9b;letter-spacing:.045em}
+.pool-center-score span{text-transform:uppercase}
