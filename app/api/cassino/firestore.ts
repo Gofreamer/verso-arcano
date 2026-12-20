@@ -91,18 +91,23 @@ function database() {
   if (!process.env.FIREBASE_PROJECT_ID) throw Error("Projeto Firebase indisponível.");
   return "projects/" + process.env.FIREBASE_PROJECT_ID + "/databases/(default)/documents";
 }
-async function firestoreFetch(suffix: string, body?: object) {
+async function firestoreFetch(suffix: string, body?: object, token?: string) {
   return fetch("https://firestore.googleapis.com/v1/" + database() + suffix, {
     cache: "no-store", method: body ? "POST" : "GET",
-    headers: { Authorization: "Bearer " + await authorize(), "Content-Type": "application/json" },
+    headers: { Authorization: "Bearer " + (token ?? await authorize()), "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
   });
 }
-export async function readState<T>(path: string) {
-  const response = await firestoreFetch("/" + path);
+export async function readState<T>(path: string, token?: string) {
+  const response = await firestoreFetch("/" + path, undefined, token);
   if (response.status === 404) return null;
   if (!response.ok) throw Error("Leitura indisponível.");
   return decodeState<T>(await response.json());
+}
+/** Share one OAuth exchange when loading two records in a single request. */
+export async function readStatePair<T,U>(first: string, second: string) {
+  const token = await authorize();
+  return Promise.all([readState<T>(first, token), readState<U>(second, token)]);
 }
 export async function listStates<T>(collection: string, cursor: string) {
   const query = new URLSearchParams({ pageSize: "50" });

@@ -85,6 +85,7 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
   const [angle,setAngle] = useState(()=>shotAngle(practice));
   const [power,setPower] = useState(.95);
   const [busy,setBusy] = useState(false);
+  const [replaying,setReplaying] = useState(false);
   const [error,setError] = useState("");
   const [pose,setPose] = useState<{shot:Shot;offset:number;side:"player"|"bot"}|null>(null);
   const [visible,setVisible] = useState<Ball[]|null>(null);
@@ -97,6 +98,7 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
   const live = useRef(false);
   const frame = useRef(0);
   const visualWait = useRef<(() => void)|null>(null);
+  const skipVisual = useRef(false);
   const seq = useRef(0);
   const lastClack = useRef(-999);
   const audio = useRef<AudioContext|null>(null);
@@ -168,6 +170,15 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
     });
   },[]);
 
+  function skipReplay() {
+    const finish=visualWait.current;
+    if(!finish)return;
+    skipVisual.current=true;
+    cancelAnimationFrame(frame.current);
+    visualWait.current=null;
+    finish();
+  }
+
   const animate = useCallback(async (replay: Replay, before: Ball[], result: Match, pulled:boolean) => {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     setVisible(before);
@@ -177,7 +188,9 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
       if(result.winner==="player")playSound("win");
       return;
     }
-    const duration=replay.side==="bot"?510:pulled?155:260;
+    skipVisual.current=false;
+    setReplaying(true);
+    const duration=replay.side==="bot"?175:pulled?85:130;
     const reach=8+replay.shot.power*48;
     const initial=pulled?reach:8;
     const start=performance.now();
@@ -193,8 +206,8 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
       };
       stroke(start);
     });
-    if (!live.current) return;
-    const frames = replay.frames.length ? replay.frames.slice(0,-1) : [before,result.balls];
+    if (!live.current || skipVisual.current) return;
+    const frames = replay.frames.length>1 ? replay.frames.slice(0,-1) : [before,result.balls];
     const times = replay.times ?? frames.map((_,i)=>i*25);
     let from: number|undefined, last=0, pocketed=new Set<number>(), prior = before;
     lastClack.current=-999;
@@ -247,7 +260,7 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
       };
       frame.current=requestAnimationFrame(tick);
     });
-    if(live.current && result.winner==="player") playSound("win");
+    if(live.current && !skipVisual.current && result.winner==="player") playSound("win");
   },[playSound]);
 
   const execute = useCallback(async (action:"start"|"shot"|"bot"|"retire", shot?:Shot, pulled=false) => {
@@ -272,10 +285,6 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
       } else if(action==="start"){
         result=newMatch();
       } else if(game && (action==="shot" || action==="bot")){
-        if(action==="bot") {
-          // Let the bot's turn render before doing the bounded search on this device.
-          await new Promise<void>(resolve=>window.setTimeout(resolve,40));
-        }
         if(!live.current)return;
         ({match:result,replay}=playShot(game,shot ?? chooseBotShot(game,practiceDifficulty),true));
       }
@@ -293,13 +302,13 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
       if(live.current) setError(e instanceof Error?e.message:"Não deu para fazer a jogada.");
     } finally {
       running.current=false;
-      if(live.current){setVisible(null);setPose(null);setBusy(false);}
+      if(live.current){setVisible(null);setPose(null);setReplaying(false);setBusy(false);}
     }
   },[animate,game,load,mode,server,entry,editing,ready,affordable,challengeDifficulty,practiceDifficulty]);
   useEffect(()=>{
     if(!game || game.winner || game.turn!=="bot" || busy || error || (mode==="challenge"&&!ready)) return;
-    const timer=window.setTimeout(()=>void execute("bot"),260);
-    return ()=>window.clearTimeout(timer);
+    const nextFrame=requestAnimationFrame(()=>void execute("bot"));
+    return ()=>cancelAnimationFrame(nextFrame);
   },[busy,error,execute,game,mode,ready]);
 
   function setModeTo(next:"practice"|"challenge") {
@@ -533,7 +542,10 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
         </div>}
         </div>
         {canAim&&<p className="pool-touch-tip">Toque ou deslize na mesa para mirar. Puxe a barra para baixo e solte para tacar.</p>}
-        <p className="pool-live" aria-live="polite"><span>{status}</span>{game?.message&&<> <i/> {game.message}</>}</p>
+        <div className="pool-status-row">
+          <p className="pool-live" aria-live="polite"><span>{status}</span>{game?.message&&<> <i/> {game.message}</>}</p>
+          {replaying&&<button type="button" className="pool-secondary pool-skip" onClick={skipReplay}>Pular animação</button>}
+        </div>
         <div className="pool-controls">
           <div className="pool-fine" aria-label="Ajustar mira">
             <button type="button" disabled={!canAim||pull!==null} aria-label="Mirar para a esquerda" onClick={()=>setAngle(a=>a-.022)}>‹</button>

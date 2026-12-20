@@ -22,3 +22,7 @@ A Cova usa seis baralhos e a banca para no 17, inclusive suave. Blackjack natura
 No Salão, abra **Aviãozinho da Cova**. O voo é individual, usa apenas o saldo fictício do RPG e não tem depósito nem saque. Escolha uma entrada inteira de 1.000 a 500.000 fichas. Após a contagem de decolagem, retire antes que o voo termine para receber o valor da entrada multiplicado, arredondado para baixo em fichas inteiras (até 100×). O resultado é aleatório e independente; pode terminar já na decolagem. A animação estima o valor para exibição, mas o horário de recebimento do servidor decide a retirada.
 
 A rodada e a carteira são atualizadas juntas; retomar a página não reinicia o voo, e refazer a mesma retirada não duplica o pagamento. O cliente não recebe o instante de encerramento antes da hora, e nenhuma regra de Firestore ou credencial nova é necessária: `casino_flight` usa a mesma política de acesso exclusivo pelo Worker. Valide com `pnpm test:voo`.
+
+### Resposta dos jogos
+
+No Aviãozinho, a decolagem começa no horário anunciado. O navegador acompanha a mudança de fase por uma consulta mantida aberta, encerrada pelo servidor na decolagem ou na queda. Ao clicar em retirar, a interface congela o multiplicador na hora e só credita as fichas depois da confirmação. O relógio e o saldo do servidor continuam valendo. No caça-níquel, resultado e carteira atualizam juntos assim que a resposta chega, sem duração mínima do giro. A Sinuca mantém o replay, com opção de pular a parte visual.

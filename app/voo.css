@@ -37,6 +37,7 @@
 .voo-multiple { display: inline-block; color: currentColor; font: 750 clamp(44px, 9vw, 96px)/.98 "Segoe UI",system-ui,sans-serif; letter-spacing: -.075em; font-variant-numeric: tabular-nums; }
 .voo-aircraft { position: absolute; display: block; width: clamp(56px, 13%, 113px); height: auto; transform: translate(-9%, -64%) rotate(var(--voo-pitch)); filter: drop-shadow(1px 5px 7px #0a1011a0); pointer-events: none; }
 .voo-stage.is-flying .voo-aircraft { animation: voo-air 1.25s ease-in-out infinite; }
+.voo-stage.is-frozen .voo-aircraft { animation-play-state: paused; }
 .voo-stage.is-crashed .voo-aircraft { opacity: .65; }
 .voo-stage-index { position: absolute; bottom: 8px; right: 13px; color: #edca9cce; font: 700 8px/1.2 ui-monospace, monospace; letter-spacing: .19em; }
 .voo-board-note { color: var(--voo-muted); font-size: 12px; margin: 11px 0 0; }

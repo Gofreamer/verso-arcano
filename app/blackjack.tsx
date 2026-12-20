@@ -40,7 +40,7 @@ function TableHandView({ label, cards, hidden, active, outcome, stake, isDealer 
         const suit = Math.floor(card / 13);
         const rank = ranks[card % 13];
         return <div className={`table-card${suit % 2 ? " red" : ""}${isDealer && index === 1 ? " reveal" : ""}`} key={`${index}-${card}`}
-          aria-label={`${rank} de ${suitNames[suit]}`} role="img" style={{ animationDelay: `${Math.min(index, 3) * 45}ms` }}>
+          aria-label={`${rank} de ${suitNames[suit]}`} role="img">
           <span>{rank}<small>{suits[suit]}</small></span><b>{suits[suit]}</b><span>{rank}<small>{suits[suit]}</small></span>
         </div>;
       })}
