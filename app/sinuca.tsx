@@ -518,6 +518,10 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
               {white&&guide&&canAim&&<g><line x1={white.x} y1={white.y} x2={guide.x} y2={guide.y} stroke="#fff9dc" opacity=".78" vectorEffect="non-scaling-stroke" strokeWidth={1.65} strokeDasharray="5 5"/>{guide.target && <line x1={guide.target.x} y1={guide.target.y}
                 x2={guide.target.x+(guide.target.x-guide.x)*3} y2={guide.target.y+(guide.target.y-guide.y)*3}
                 stroke="#ffd282" strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinecap="round"/>}
+              {guide.bank&&<g className="pool-bank-guide" aria-hidden="true">
+                <line x1={guide.x} y1={guide.y} x2={guide.bank.x} y2={guide.bank.y} vectorEffect="non-scaling-stroke"/>
+                <circle cx={guide.bank.x} cy={guide.bank.y} r={RADIUS} vectorEffect="non-scaling-stroke"/>
+              </g>}
               <circle cx={guide.x} cy={guide.y} r={RADIUS} stroke="#fff5cf" fill="#f5ffcf" fillOpacity=".06" strokeOpacity=".8" vectorEffect="non-scaling-stroke" strokeWidth={1.6}/></g>}
               {cueVisible&&<g transform={`translate(${white.x} ${white.y}) rotate(${aim*180/Math.PI})`}><g transform={`translate(${-(pose?.offset??(8+48*(pull??0)))} 0)`}><path d={`M -184 -4 L ${-RADIUS} -1.4 L ${-RADIUS} 1.4 L -184 4Z`} fill={`url(#${id("cue")})`} stroke="#302015" strokeWidth=".8"/></g>
                 {canAim&&<g className="pool-grip" transform={`translate(${-handleDistance} 0) scale(${1/scale})`}>

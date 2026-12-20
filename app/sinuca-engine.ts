@@ -23,6 +23,12 @@ const HZ = 120;
 const DRAG = 205;
 const ROLL = .27;
 const RAIL = .82;
+const NOSE = 5;
+const CORNER_GAP = 29;
+const SIDE_GAP = 24;
+const CORNER_DROP = 17;
+const SIDE_DROP_DEPTH = 5;
+const SIDE_DROP_HALF = 15;
 const MAX_SPEED = 2100;
 const POWER_CURVE = 1.22;
 const STOP = 1;
@@ -87,6 +93,13 @@ function spot(balls: Ball[], id: number, x: number): Ball {
   return { id, x, y };
 }
 
+function cushionEnd(along: number, horizontal: boolean) {
+  const span = horizontal ? TABLE_W : TABLE_H;
+  return horizontal && Math.abs(along-span/2)<SIDE_GAP
+    ? span/2 + (along<span/2 ? -SIDE_GAP : SIDE_GAP)
+    : Math.max(CORNER_GAP, Math.min(span-CORNER_GAP, along));
+}
+
 // The cushion ends in round noses. A ball skimming the side opening
 // can pass across it. Only a centre crossing the shelf falls.
 function cushion(b: Motion, horizontal: boolean) {
@@ -96,15 +109,12 @@ function cushion(b: Motion, horizontal: boolean) {
   const depth = sign === 1 ? normal : length-normal;
   if (depth >= RADIUS) return false;
   const along = horizontal ? b.x : b.y;
-  const span = horizontal ? TABLE_W : TABLE_H;
-  const nose = 5;
-  let end = Math.max(29, Math.min(span-29, along));
-  if (horizontal && Math.abs(along-span/2)<24) end = span/2 + (along<span/2 ? -24 : 24);
+  const end = cushionEnd(along, horizontal);
   const lateral = along-end;
-  const distance = Math.hypot(lateral,depth+nose);
-  const overlap = RADIUS+nose-distance;
+  const distance = Math.hypot(lateral,depth+NOSE);
+  const overlap = RADIUS+NOSE-distance;
   if(overlap<=0)return false;
-  const inward = sign*(depth+nose)/distance;
+  const inward = sign*(depth+NOSE)/distance;
   const nx = horizontal ? lateral/distance : inward;
   const ny = horizontal ? inward : lateral/distance;
   const vn = b.vx*nx+b.vy*ny;
@@ -118,7 +128,7 @@ function cushion(b: Motion, horizontal: boolean) {
 function falls(b: Motion) {
   const y=Math.min(b.y,TABLE_H-b.y);
   const x=Math.min(b.x,TABLE_W-b.x);
-  return x*x+y*y < 17*17 || (y<5 && Math.abs(b.x-TABLE_W/2)<15);
+  return x*x+y*y < CORNER_DROP ** 2 || (y<SIDE_DROP_DEPTH && Math.abs(b.x-TABLE_W/2)<SIDE_DROP_HALF);
 }
 
 // Equal masses exchange normal momentum. Reconstruct the contact normal
@@ -268,27 +278,85 @@ function pathFree(a: Point, b: Point, balls: Ball[], excludeA: number, excludeB:
   });
 }
 
-function rayLength(cue: Ball, dx: number, dy: number) {
-  const tx = dx > 0 ? (TABLE_W - RADIUS - cue.x) / dx : dx < 0 ? (RADIUS - cue.x) / dx : Infinity;
-  const ty = dy > 0 ? (TABLE_H - RADIUS - cue.y) / dy : dy < 0 ? (RADIUS - cue.y) / dy : Infinity;
-  return Math.max(0, Math.min(tx, ty));
+function rayRails(origin: Point, dx: number, dy: number, inset = RADIUS) {
+  const tx = dx > 0 ? (TABLE_W - inset - origin.x) / dx : dx < 0 ? (inset - origin.x) / dx : Infinity;
+  const ty = dy > 0 ? (TABLE_H - inset - origin.y) / dy : dy < 0 ? (inset - origin.y) / dy : Infinity;
+  return { tx, ty, t: Math.max(0, Math.min(tx, ty)) };
 }
 
-export function aimGuide(game: Match, angle: number): (Point & {target?:Ball}) | null {
+function rayBall(origin: Point, dx: number, dy: number, radius2: number, center: Point) {
+  const bx = center.x - origin.x, by = center.y - origin.y;
+  const dot = bx * dx + by * dy, p2 = bx * bx + by * by - dot * dot;
+  return dot <= 0 || p2 > radius2 ? Infinity : Math.max(0, dot - Math.sqrt(radius2 - p2));
+}
+
+function straightRail(origin: Point, vertical: boolean, tolerance = 0) {
+  const along = vertical ? origin.y : origin.x;
+  return cushionEnd(along, !vertical) === along
+    && cushionEnd(along - tolerance, !vertical) === along - tolerance
+    && cushionEnd(along + tolerance, !vertical) === along + tolerance;
+}
+
+function reflectedLimit(origin: Point, dx: number, dy: number) {
+  const rail = rayRails(origin, dx, dy);
+  const end = { x: origin.x + dx * rail.t, y: origin.y + dy * rail.t };
+  if (straightRail(end, rail.tx < rail.ty)) return rail.t;
+  // The line can cross a pocket mouth, but never goes beyond its capture
+  // shelf or a rounded nose. This is the last segment, even on a jaw hit.
+  let t = rayRails(origin, dx, dy, 0).t;
+  for (const x of [0, TABLE_W]) for (const y of [0, TABLE_H]) {
+    t = Math.min(t, rayBall(origin, dx, dy, CORNER_DROP ** 2, { x, y }));
+  }
+  if (dy) {
+    const shelf = ((dy < 0 ? SIDE_DROP_DEPTH : TABLE_H - SIDE_DROP_DEPTH) - origin.y) / dy;
+    const sideX = TABLE_W / 2;
+    const enterX = dx ? (sideX - Math.sign(dx) * SIDE_DROP_HALF - origin.x) / dx : -Infinity;
+    const exitX = dx ? (sideX + Math.sign(dx) * SIDE_DROP_HALF - origin.x) / dx
+      : Math.abs(origin.x - sideX) < SIDE_DROP_HALF ? Infinity : -Infinity;
+    const enter = Math.max(0, shelf, enterX);
+    if (enter < exitX) t = Math.min(t, enter);
+  }
+  const clipNose = (x: number, y: number) => {
+    const hit = rayBall(origin, dx, dy, (RADIUS + NOSE) ** 2, { x, y });
+    if (hit + 1e-7 >= rail.t) t = Math.min(t, hit);
+  };
+  for (const y of [-NOSE, TABLE_H + NOSE]) {
+    for (const x of [CORNER_GAP, TABLE_W/2-SIDE_GAP, TABLE_W/2+SIDE_GAP, TABLE_W-CORNER_GAP]) clipNose(x, y);
+  }
+  for (const x of [-NOSE, TABLE_W + NOSE]) {
+    clipNose(x, CORNER_GAP);
+    clipNose(x, TABLE_H-CORNER_GAP);
+  }
+  return t;
+}
+
+export function aimGuide(game: Match, angle: number): (Point & {target?: Ball; bank?: Point}) | null {
   const cue = game.balls.find(ball => ball.id === 0);
   if (!cue || !Number.isFinite(angle)) return null;
   const dx = Math.cos(angle), dy = Math.sin(angle);
-  let contact:Ball|undefined;
-  let t = rayLength(cue, dx, dy);
+  const rail = rayRails(cue, dx, dy);
+  let contact: Ball | undefined;
+  let t = rail.t;
   for (const ball of game.balls) {
     if (!ball.id) continue;
-    const bx = ball.x - cue.x, by = ball.y - cue.y;
-    const dot = bx * dx + by * dy, p2 = bx * bx + by * by - dot * dot;
-    if (dot <= 0 || p2 > D2) continue;
-    const hit=Math.max(0,dot-Math.sqrt(D2-p2));
-    if(hit<t){t=hit;contact=ball;}
+    const hit = rayBall(cue, dx, dy, D2, ball);
+    if (hit < t) { t = hit; contact = ball; }
   }
-  return { x: cue.x + dx * t, y: cue.y + dy * t, target:contact };
+  const guide: Point & {target?: Ball; bank?: Point} = { x: cue.x + dx * t, y: cue.y + dy * t, target: contact };
+  const vertical = rail.tx < rail.ty;
+  // Physics substeps can travel up to two units. Near a rounded end or
+  // simultaneous corner approach the incoming direction is not enough.
+  if (contact || !straightRail(guide, vertical, 2)) return guide;
+  if (cue.x < RADIUS || cue.x > TABLE_W-RADIUS || cue.y < RADIUS || cue.y > TABLE_H-RADIUS) return guide;
+  const rx = vertical ? -dx * RAIL : dx, ry = vertical ? dy : -dy * RAIL;
+  const mag = Math.hypot(rx, ry);
+  const ux = rx / mag, uy = ry / mag;
+  let next = reflectedLimit(guide, ux, uy);
+  for (const ball of game.balls) {
+    if (ball.id) next = Math.min(next, rayBall(guide, ux, uy, D2, ball));
+  }
+  if (next > 1e-7) guide.bank = { x: guide.x + ux * next, y: guide.y + uy * next };
+  return guide;
 }
 
 type Candidate = Shot & { rank: number };
