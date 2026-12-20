@@ -253,7 +253,11 @@ export default function Voo({ balance, onBalance }: { balance?: number; onBalanc
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    // RAF can be throttled by a compositor. Use the public deadline independently.
+    const takeoff = Number.isFinite(at) && at > performance.now()
+      ? window.setTimeout(() => setClock(Math.max(at, performance.now())), Math.ceil(at - performance.now()))
+      : undefined;
+    return () => { cancelAnimationFrame(frame); window.clearTimeout(takeoff); };
   }, [eligible, flight, frozen, serverPhase, sync, visible]);
 
   async function submit(command: Command) {
