@@ -155,3 +155,7 @@
 @media(pointer:coarse) and (orientation:landscape) and (max-height:500px){
   .pool-playfield.has-rail{max-width:calc((100svh - 48px)*1.65 + 51px);margin-inline:auto}
 }
+
+.pool-status-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px}
+.pool-status-row>.pool-live{min-width:0}
+.pool-skip{flex:none;min-height:44px;padding-inline:9px;white-space:nowrap}

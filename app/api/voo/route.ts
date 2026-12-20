@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { player } from "../conta/auth";
-import { commitStates, readState } from "../cassino/firestore";
+import { commitStates, readState, readStatePair } from "../cassino/firestore";
 import { minStake, maxStake, type Wallet } from "../../slot";
 import { cashoutFlight, createFlight, flightView, type Flight } from "../../voo-engine";
 
@@ -15,6 +15,8 @@ const command = z.discriminatedUnion("action", [
 const walletPath = (uid: string) => "casino_wallets/user_" + uid;
 const gamePath = (uid: string) => "casino_flight/user_" + uid;
 const maxCommand = 2048;
+const maxWatchMs = 32_000;
+const watchRequest = z.object({watch: id, phase: z.enum(["waiting", "flying"])});
 const validBalance = (balance: number) => balance >= 0 && Number.isSafeInteger(balance * 2);
 const json = (data: object, status = 200) => NextResponse.json(data, { status, headers: { "Cache-Control": "no-store" } });
 const fail = (error: string, status = 400) => json({ error }, status);
@@ -22,21 +24,56 @@ const reply = (game: Flight | null, balance: number, error?: string, status = 20
   const serverNow = Date.now();
   return json({ balance, serverNow, minStake, maxStake, flight: game && flightView(game, serverNow), ...(error ? { error } : {}) }, status);
 };
-const load = (uid: string) => Promise.all([
-  readState<Flight>(gamePath(uid)), readState<Wallet>(walletPath(uid)),
-]);
+const load = (uid: string) => readStatePair<Flight, Wallet>(gamePath(uid), walletPath(uid));
 async function conflict(uid: string) {
   const [row, wallet] = await load(uid);
   return reply(row?.value ?? null, wallet?.value.balance ?? 0,
     "O voo ou a carteira mudou em outra aba. Confira o estado antes de tentar de novo.", 409);
 }
 
-export async function GET() {
+// Use web-standard timers (not node:timers) on Cloudflare, and free the timer on disconnect.
+function waitForBoundary(delay: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise(resolve => {
+    const finish = (completed: boolean) => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abort);
+      resolve(completed);
+    };
+    const abort = () => finish(false);
+    const timer = globalThis.setTimeout(() => finish(true), delay);
+    signal.addEventListener("abort", abort, {once:true});
+  });
+}
+
+export async function GET(req: NextRequest) {
+  const params = req.nextUrl.searchParams;
+  const watching = params.has("watch") || params.has("phase");
+  const parsed = watching ? watchRequest.safeParse({watch:params.get("watch"), phase:params.get("phase")}) : null;
+  if (parsed && !parsed.success) return fail("Confira qual voo deseja acompanhar.");
+  if (req.signal.aborted) return new NextResponse(null, {status:499});
   try {
     const user = await player();
     if (!user) return fail("Entre para acessar o voo.", 401);
-    const [row, wallet] = await load(user.uid);
-    return reply(row?.value ?? null, wallet?.value.balance ?? 0);
+    if (!parsed) {
+      const [row, wallet] = await load(user.uid);
+      return reply(row?.value ?? null, wallet?.value.balance ?? 0);
+    }
+    const row = await readState<Flight>(gamePath(user.uid));
+    const current = row?.value ?? null;
+    const now = Date.now();
+    if (current?.id === parsed.data.watch && flightView(current, now).phase === parsed.data.phase) {
+      const boundary = parsed.data.phase === "waiting" ? current.startsAt : current.crashAt;
+      const delay = Math.min(maxWatchMs, boundary - now);
+      if (delay > 0 && !await waitForBoundary(delay, req.signal)) return new NextResponse(null, {status:499});
+      // Another tab can cash out or start a subsequent round while we sleep. Re-read
+      // instead of serializing our old snapshot; the I/O also refreshes the Worker clock.
+      const [latest, wallet] = await load(user.uid);
+      if (req.signal.aborted) return new NextResponse(null, {status:499});
+      return reply(latest?.value ?? null, wallet?.value.balance ?? 0);
+    }
+    const wallet = await readState<Wallet>(walletPath(user.uid));
+    return reply(current, wallet?.value.balance ?? 0);
   } catch {
     return fail("O voo está temporariamente indisponível.", 503);
   }

@@ -23,7 +23,6 @@ function Slot({ onBalance }: { onBalance?: (balance: number) => void }) {
   const [wallet, setWallet] = useState<Wallet>();
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<"spin">();
-  const [landings, setLandings] = useState<number[]>([]);
   const [amount, setAmount] = useState(String(minStake));
   const [error, setError] = useState("");
   const [mode, setMode] = useState<"prizes" | "history">("prizes");
@@ -56,28 +55,16 @@ function Slot({ onBalance }: { onBalance?: (balance: number) => void }) {
   async function act(action: "spin") {
     if (active.current || !wallet || (action === "spin" && (!validStake(stake) || stake > wallet.balance))) return;
     active.current = true;
-    setLandings([]);
     setPending(action);
     setError("");
     try {
-      const motion = action === "spin" && !matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const [response] = await Promise.all([
-        fetch("/api/cassino", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action, stake, revision: wallet.revision }),
-        }),
-        motion && new Promise(resolve => window.setTimeout(resolve, 650)),
-      ]);
+      // Motion is cosmetic: results and the authoritative wallet arrive together.
+      const response = await fetch("/api/cassino", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, stake, revision: wallet.revision }),
+      });
       const data: ApiResponse = await response.json();
-      if (response.ok && data.wallet?.rounds[0] && motion) {
-        const result = data.wallet.rounds[0];
-        for (let index = 0; index < result.reels.length; index++) {
-          if (index) await new Promise(resolve => window.setTimeout(resolve, 175));
-          setLandings(previous => [...previous, symbols.findIndex(symbol => symbol.id === result.reels[index])]);
-        }
-        await new Promise(resolve => window.setTimeout(resolve, 175));
-      }
       if (data.wallet) { setWallet(data.wallet); onBalance?.(data.wallet.balance); }
       if (!response.ok || !data.wallet) throw new Error(data.error ?? "Não foi possível concluir a solicitação.");
     } catch (cause) {
@@ -97,13 +84,10 @@ function Slot({ onBalance }: { onBalance?: (balance: number) => void }) {
           <section className="machine panel" aria-label="Máquina de três rolos"><div className="cabinet-title">COVA DO TIGRE</div>
 
             <div className={`reels${running ? " rolling" : ""}${!running && round?.prize ? " won" : ""}`} aria-label="Resultado dos rolos" aria-busy={running}>
-              {reels.map((previous, index) => {
-                const landing = running ? landings[index] : undefined;
-                const id = landing !== undefined ? symbols[landing].id : previous;
-                const cycling = running && landing === undefined;
+              {reels.map((id, index) => {
                 const strip = [...symbols.slice(index), ...symbols.slice(0, index)];
-                return <div className={`reel ${id}${cycling ? " cycling" : ""}${landing !== undefined ? " landed" : ""}`} key={index}>
-                  {cycling ? <div className="reel-strip" aria-hidden="true">
+                return <div className={`reel ${id}${running ? " cycling" : ""}`} key={index}>
+                  {running ? <div className="reel-strip" aria-hidden="true">
                     {[...strip, strip[0]].map((symbol, position) => <span className={`reel-cell ${symbol.id}`} key={position}><Emblem id={symbol.id}/></span>)}
                   </div> : <div className="reel-face"><Emblem id={id}/><span className="sr-only">{symbols.find(symbol => symbol.id === id)?.name}</span></div>}
                 </div>;
