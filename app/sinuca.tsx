@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent } from "react";
 import { AudioLines, CircleHelp, Crosshair, Medal, RotateCcw, Volume2, VolumeX } from "lucide-react";
-import { aimGuide, chooseBotShot, newMatch, playShot, POCKETS, RADIUS, TABLE_H, TABLE_W } from "./sinuca-engine";
+import { aimGuide, chooseBotShot, groupFor, newMatch, playShot, POCKETS, RADIUS, TABLE_H, TABLE_W } from "./sinuca-engine";
 import type { Ball, Match, Replay, Shot } from "./sinuca-engine";
 import { LEGACY_ENTRY, minStake } from "./sinuca-stakes";
 import { DEFAULT_POOL_DIFFICULTY, POOL_DIFFICULTIES, POOL_DIFFICULTY_IDS, poolStakeCeiling, type PoolDifficulty } from "./api/sinuca/difficulty";
@@ -25,7 +25,21 @@ const TIER_PITCH = {
   infernal: "O Tigre combina ataques e procura saídas difíceis. Até uma sobra pode custar a partida.",
 } satisfies Record<PoolDifficulty,string>;
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
-const remaining = (game: Match, stripe: boolean) => game.balls.filter(({id}) => stripe ? id >= 9 : id > 0 && id < 8);
+type Group = ReturnType<typeof groupFor>;
+const GROUP_BALLS = { solids:[1,2,3,4,5,6,7], stripes:[9,10,11,12,13,14,15] };
+const GROUP_NAMES = { solids:"Lisas", stripes:"Listradas" };
+
+function GroupScore({group, balls}: {group:Group; balls:Ball[]}) {
+  if(!group) return <div className="pool-group-score"><span>Sem grupo</span></div>;
+  const ids=GROUP_BALLS[group];
+  const remaining=ids.filter(id=>balls.some(ball=>ball.id===id));
+  return <div className="pool-group-score">
+    <span aria-label={`${GROUP_NAMES[group]}: ${remaining.length} restantes`}>{GROUP_NAMES[group]} · {remaining.length}/7</span>
+    <div className="pool-score-balls" aria-hidden="true">{ids.map(n=><i key={n}
+      className={`${group==="stripes"?"stripe ":""}${remaining.includes(n)?"":"potted"}`.trim()}
+      style={group==="stripes"?{backgroundImage:`linear-gradient(#fff8dd 24%,${COLORS[n]} 24%,${COLORS[n]} 76%,#fff8dd 76%)`}:{background:COLORS[n]}}/>)}</div>
+  </div>;
+}
 function shotAngle(game: Match) {
   const cue = game.balls.find(ball => ball.id === 0);
   if (!cue) return 0;
@@ -33,7 +47,8 @@ function shotAngle(game: Match) {
     const lead = game.balls.filter(ball=>ball.id!==0).sort((a,b)=>a.x-b.x)[0];
     if(lead) return Math.atan2(lead.y-cue.y,lead.x-cue.x);
   }
-  const targets = remaining(game, false);
+  const group=groupFor(game,"player");
+  const targets=game.balls.filter(({id})=>group?GROUP_BALLS[group].includes(id):id!==0&&id!==8);
   const target = (targets.length ? targets : game.balls.filter(ball => ball.id === 8))
     .sort((a,b) => Math.hypot(a.x-cue.x,a.y-cue.y)-Math.hypot(b.x-cue.x,b.y-cue.y))[0];
   return target ? Math.atan2(target.y-cue.y,target.x-cue.x) : 0;
@@ -62,6 +77,7 @@ function BallMark({ball, ballGlow}: {ball: Ball; ballGlow: string}) {
 }
 export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(balance:number)=>void}) {
   const [mode,setMode] = useState<"practice"|"challenge">("practice");
+  const modeRef=useRef<"practice"|"challenge">("practice");
   const [practice,setPractice] = useState<Match>(()=>newMatch(72));
   const [server,setServer] = useState<ServerGame|null>(null);
   const [digits,setDigits] = useState(String(minStake));
@@ -107,6 +123,8 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
   const prefix = useId().replace(/[^a-zA-Z0-9_-]/g,"");
   const id = (name:string)=>prefix+"-"+name;
   const game = mode === "practice" ? practice : server?.match;
+  const playerGroup = game ? groupFor(game,"player") : null;
+  const botGroup = game ? groupFor(game,"bot") : null;
   const balls = visible ?? game?.balls ?? practice.balls;
   const white = balls.find(ball => ball.id === 0);
   const canPlay = !!game && (mode==="practice" || ready) && !game.winner && game.turn === "player" && !busy;
@@ -132,6 +150,7 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
       const data = await request(undefined,signal);
       if (signal?.aborted || !live.current) return false;
       setServer(data.game);
+      if(modeRef.current==="challenge"&&data.game?.match.turn==="player"&&!data.game.match.winner) setAngle(shotAngle(data.game.match));
       if (data.game?.id === pendingStart.current) pendingStart.current = null;
       if (!quiet) setError("");
       if (Number.isFinite(data.balance)) onBalanceRef.current(data.balance);
@@ -293,7 +312,7 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
       if(data) setServer(data.game);
       else if(result) setPractice(result);
       if(result && result.turn==="player" && !result.winner){
-        if(action==="start" || action==="bot") setAngle(shotAngle(result));
+        if(action==="start" || action==="bot" || (game && groupFor(result,"player")!==groupFor(game,"player"))) setAngle(shotAngle(result));
       }
       if(action==="start") { setPower(.95); setEffects([]); }
       setShowRetire(false);
@@ -313,6 +332,7 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
 
   function setModeTo(next:"practice"|"challenge") {
     if(next===mode || running.current) return;
+    modeRef.current=next;
     cancelDrag();setError("");setPose(null);setVisible(null);setEffects([]);setShowRetire(false);setMode(next);
     if(next==="challenge") { setReady(false);void load(); }
     const nextGame=next==="practice"?practice:server?.match;
@@ -484,12 +504,12 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
         <div className="pool-scoreboard">
           <div className={game?.turn==="player"&&!won?"pool-contender active":"pool-contender"}>
             <span className="pool-side-label">JOGADOR</span><strong>Você</strong>
-            <div className="pool-score-balls" aria-label="Suas bolas restantes">{[1,2,3,4,5,6,7].map(n=><i key={n} className={!game||game.balls.some(b=>b.id===n)?"":"potted"} style={{background:COLORS[n]}}/>)}</div>
+            <GroupScore group={playerGroup} balls={game?.balls??[]}/>
           </div>
-          <div className="pool-center-score"><strong>8</strong><span>BOLA DECISIVA</span></div>
+          <div className="pool-center-score"><strong>8</strong><span className={game&&!playerGroup?"pool-open-table":""}>{game&&!playerGroup?"Mesa aberta":"Bola decisiva"}</span></div>
           <div className={game?.turn==="bot"&&!won?"pool-contender pool-bot active":"pool-contender pool-bot"}>
             <span className="pool-side-label">{boardTier.label}</span><strong>Tigre de Giz</strong>
-            <div className="pool-score-balls" aria-label="Bolas restantes do bot">{[9,10,11,12,13,14,15].map(n=><i key={n} className={`stripe ${!game||game.balls.some(b=>b.id===n)?"":"potted"}`} style={{backgroundImage:`linear-gradient(#fff8dd 24%,${COLORS[n]} 24%,${COLORS[n]} 76%,#fff8dd 76%)`}}/>)}</div>
+            <GroupScore group={botGroup} balls={game?.balls??[]}/>
           </div>
         </div>
         <div className={game&&!won?"pool-playfield has-rail":"pool-playfield"}>
@@ -588,7 +608,7 @@ export default function Sinuca({balance,onBalance}: {balance?:number;onBalance:(
           if(mode==="challenge")void load();
           else setError("");
         }}>Recarregar mesa</button></div>}
-        <details className="pool-box pool-help"><summary><CircleHelp size={16}/> Como jogar</summary><p>Você joga com as lisas; o Tigre joga com as listradas. Limpe seu grupo antes da 8. Vence quem encaçapar a 8 legalmente; cedo demais dá a vitória ao adversário.</p><p>Mire com o mouse e arraste para trás na mesa. No celular, toque para apontar ou deslize na mesa para girar a mira. Puxe a alça dourada para trás ou a barra lateral para baixo. Solte para tacar ou volte ao início para cancelar. Também pode ajustar a força e usar Tacar. No teclado, use as setas e Espaço.</p></details>
+        <details className="pool-box pool-help"><summary><CircleHelp size={16}/> Como jogar</summary><p>A saída não define os grupos. Na primeira tacada válida com bola encaçapada depois da saída, quem joga fica com o grupo da primeira lisa ou listrada que cair. Se caírem dos dois tipos na mesma tacada, vale a primeira. Limpe seu grupo antes de encaçapar a bola 8; derrubá-la cedo demais dá a vitória ao adversário.</p><p>Mire com o mouse e arraste para trás na mesa. No celular, toque para apontar ou deslize na mesa para girar a mira. Puxe a alça dourada para trás ou a barra lateral para baixo. Solte para tacar ou volte ao início para cancelar. Também pode ajustar a força e usar Tacar. No teclado, use as setas e Espaço.</p></details>
       </aside>
     </div>
   </main>;
